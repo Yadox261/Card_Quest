@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:rive/rive.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:card_quest/main.dart';
+import 'package:card_quest/providers/auth_provider.dart';
 import 'package:card_quest/screens/signup_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -19,11 +20,6 @@ class _LoginScreenState extends State<LoginScreen>
   // MOSTRAR / OCULTAR CONTRASEÑA
   // ============================================================
   bool _obscure = true;
-
-  // ============================================================
-  // CARGA (mientras Firebase responde)
-  // ============================================================
-  bool _loading = false;
 
   // ============================================================
   // REMEMBER ME
@@ -56,28 +52,25 @@ class _LoginScreenState extends State<LoginScreen>
   final _passCtrl = TextEditingController();
 
   // ============================================================
-  // ERRORES
+  // ERRORES LOCALES DE VALIDACIÓN
   // ============================================================
   String? emailError;
   String? passError;
 
-  // ============================================================
-  // VALIDACIONES
-  // ============================================================
   bool isValidEmail(String email) {
     final re = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
     return re.hasMatch(email);
   }
 
   // ============================================================
-  // LOGIN
+  // LOGIN (Consumiendo AuthProvider)
   // ============================================================
   Future<void> _onLogin() async {
     final email = _emailCtrl.text.trim();
     final pass = _passCtrl.text;
 
-    final eError = isValidEmail(email) ? null : 'Invalid email';
-    final pError = pass.isEmpty ? 'Enter your password' : null;
+    final eError = isValidEmail(email) ? null : 'Correo electrónico no válido';
+    final pError = pass.isEmpty ? 'Ingresa tu contraseña' : null;
 
     setState(() {
       emailError = eError;
@@ -90,51 +83,35 @@ class _LoginScreenState extends State<LoginScreen>
       return;
     }
 
-    setState(() => _loading = true);
     holdLogin.value = true;
-
     _click?.fire();
     _isClicked?.value = true;
 
-    try {
-      await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: email,
-        password: pass,
-      );
-      debugPrint('✅ Login exitoso');
+    // Delegamos la lógica al AuthProvider
+    final authProvider = context.read<AuthProvider>();
+    final success = await authProvider.login(email: email, password: pass);
+
+    if (success) {
+      debugPrint('✅ Login exitoso vía AuthProvider');
       if (!mounted) return;
       await Future.delayed(const Duration(milliseconds: 800));
-    } on FirebaseAuthException catch (e) {
-      debugPrint('❌ Error Firebase: ${e.code}');
+    } else {
       if (mounted) {
-        setState(() => passError = _mensaje(e.code));
+        setState(() {
+          passError = authProvider.errorMessage;
+        });
       }
-    } finally {
-      holdLogin.value = false;
-      if (mounted) {
-        setState(() => _loading = false);
-        _isClicked?.value = false;
-      }
+    }
+
+    holdLogin.value = false;
+    if (mounted) {
+      _isClicked?.value = false;
     }
   }
 
-  String _mensaje(String code) {
-    switch (code) {
-      case 'invalid-email':
-        return 'Invalid email format';
-      case 'user-not-found':
-      case 'wrong-password':
-      case 'invalid-credential':
-        return 'Incorrect email or password';
-      case 'too-many-requests':
-        return 'Too many attempts, try later';
-      case 'network-request-failed':
-        return 'No internet connection';
-      default:
-        return 'Login error ($code)';
-    }
-  }
-
+  // ============================================================
+  // RECUPERAR CONTRASEÑA (Consumiendo AuthProvider)
+  // ============================================================
   Future<void> _forgotPassword() async {
     final ctrl = TextEditingController(text: _emailCtrl.text.trim());
 
@@ -142,25 +119,25 @@ class _LoginScreenState extends State<LoginScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1E1B2E),
-        title: const Text('Reset password', style: TextStyle(color: Colors.white)),
+        title: const Text('Recuperar contraseña', style: TextStyle(color: Colors.white)),
         content: TextField(
           controller: ctrl,
           style: const TextStyle(color: Colors.white),
           keyboardType: TextInputType.emailAddress,
           autocorrect: false,
           decoration: const InputDecoration(
-            hintText: 'Email',
+            hintText: 'Correo electrónico',
             hintStyle: TextStyle(color: Colors.white54),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+            child: const Text('Cancelar', style: TextStyle(color: Colors.white70)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Send', style: TextStyle(color: Color(0xFFD210EB))),
+            child: const Text('Enviar', style: TextStyle(color: Color(0xFFD210EB))),
           ),
         ],
       ),
@@ -172,25 +149,27 @@ class _LoginScreenState extends State<LoginScreen>
 
     if (!isValidEmail(email)) {
       messenger.showSnackBar(
-        const SnackBar(content: Text('Enter a valid email')),
+        const SnackBar(content: Text('Ingresa un correo electrónico válido')),
       );
       return;
     }
 
-    try {
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+    final authProvider = context.read<AuthProvider>();
+    final success = await authProvider.sendPasswordReset(email);
+
+    if (!mounted) return;
+
+    if (success) {
       messenger.showSnackBar(
         const SnackBar(
-          content: Text(
-            'If that email is registered, we sent a reset link. '
-            'Check your inbox and spam folder.',
-          ),
+          content: Text('Si el correo está registrado, enviamos el enlace de restablecimiento.'),
           duration: Duration(seconds: 5),
         ),
       );
-    } on FirebaseAuthException catch (e) {
-      debugPrint('❌ Error reset: ${e.code}');
-      messenger.showSnackBar(SnackBar(content: Text(_mensaje(e.code))));
+    } else {
+      messenger.showSnackBar(
+        SnackBar(content: Text(authProvider.errorMessage ?? 'Error al enviar correo')),
+      );
     }
   }
 
@@ -248,9 +227,11 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   Widget build(BuildContext context) {
     final Size size = MediaQuery.of(context).size;
+    // Escucha reactiva del estado de carga del AuthProvider
+    final isLoading = context.watch<AuthProvider>().isLoading;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0F0E17), // Fondo oscuro temático de la imagen
+      backgroundColor: const Color(0xFF0F0E17),
       body: SingleChildScrollView(
         child: SafeArea(
           child: Padding(
@@ -259,9 +240,7 @@ class _LoginScreenState extends State<LoginScreen>
               children: [
                 const SizedBox(height: 10),
 
-                // ==================================================
-                // ANIMACIÓN RIVE (Samurai Hero más grande con Giroscopio 3D)
-                // ==================================================
+                // ANIMACIÓN RIVE (Samurai Hero con Giroscopio 3D)
                 TweenAnimationBuilder<Offset>(
                   duration: const Duration(milliseconds: 120),
                   tween: Tween<Offset>(
@@ -280,7 +259,7 @@ class _LoginScreenState extends State<LoginScreen>
                   },
                   child: Container(
                     width: size.width,
-                    height: 330, // Tarjeta más grande
+                    height: 330,
                     color: Colors.transparent,
                     child: RiveAnimation.asset(
                       'assets/samurai-hero.riv',
@@ -306,9 +285,7 @@ class _LoginScreenState extends State<LoginScreen>
 
                 const SizedBox(height: 15),
 
-                // ==================================================
                 // EMAIL
-                // ==================================================
                 TextField(
                   controller: _emailCtrl,
                   focusNode: _emailFocus,
@@ -337,9 +314,7 @@ class _LoginScreenState extends State<LoginScreen>
 
                 const SizedBox(height: 14),
 
-                // ==================================================
                 // PASSWORD
-                // ==================================================
                 TextField(
                   controller: _passCtrl,
                   focusNode: _passwordFocus,
@@ -379,9 +354,7 @@ class _LoginScreenState extends State<LoginScreen>
 
                 const SizedBox(height: 12),
 
-                // ==================================================
                 // REMEMBER ME + FORGOT PASSWORD
-                // ==================================================
                 SizedBox(
                   width: size.width,
                   child: Row(
@@ -457,9 +430,7 @@ class _LoginScreenState extends State<LoginScreen>
 
                 const SizedBox(height: 15),
 
-                // ==================================================
-                // LOGIN BUTTON
-                // ==================================================
+                // BOTÓN DE LOGIN
                 MaterialButton(
                   minWidth: size.width,
                   height: 50,
@@ -468,8 +439,8 @@ class _LoginScreenState extends State<LoginScreen>
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  onPressed: _loading ? null : _onLogin,
-                  child: _loading
+                  onPressed: isLoading ? null : _onLogin,
+                  child: isLoading
                       ? const SizedBox(
                           width: 22,
                           height: 22,
@@ -490,9 +461,7 @@ class _LoginScreenState extends State<LoginScreen>
 
                 const SizedBox(height: 15),
 
-                // ==================================================
                 // SIGN UP
-                // ==================================================
                 SizedBox(
                   width: size.width,
                   child: Row(

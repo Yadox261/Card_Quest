@@ -1,6 +1,6 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:card_quest/providers/auth_provider.dart';
 
 class SignUpScreen extends StatefulWidget {
   const SignUpScreen({super.key});
@@ -17,114 +17,188 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _confirmCtrl = TextEditingController();
 
   bool _obscure = true;
-  bool _loading = false;
   String? _error;
 
-  // ---------- Validaciones ----------
+  // ---------- Validaciones (RF-01) ----------
   String? _validateName(String? v) {
-    if (v == null || v.trim().length < 2) return 'Enter your name';
+    final name = v?.trim() ?? '';
+    if (name.length < 3 || name.length > 20) {
+      return 'El nombre debe tener entre 3 y 20 caracteres';
+    }
     return null;
   }
 
   String? _validateEmail(String? v) {
     final email = v?.trim() ?? '';
     final re = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
-    if (!re.hasMatch(email)) return 'Invalid email';
+    if (!re.hasMatch(email)) return 'Ingresa un correo electrónico válido';
     return null;
   }
 
   String? _validatePassword(String? v) {
     final pass = v ?? '';
-    if (pass.length < 8) return 'At least 8 characters';
-    if (!RegExp(r'[a-z]').hasMatch(pass)) return 'Add a lowercase letter';
-    if (!RegExp(r'[A-Z]').hasMatch(pass)) return 'Add an uppercase letter';
-    if (!RegExp(r'\d').hasMatch(pass)) return 'Add a number';
-    if (!RegExp(r'[^A-Za-z0-9]').hasMatch(pass)) return 'Add a symbol';
+    if (pass.length < 8) return 'Mínimo 8 caracteres';
+    if (!RegExp(r'[a-z]').hasMatch(pass)) return 'Agrega al menos una minúscula';
+    if (!RegExp(r'[A-Z]').hasMatch(pass)) return 'Agrega al menos una mayúscula';
+    if (!RegExp(r'\d').hasMatch(pass)) return 'Agrega al menos un número';
+    if (!RegExp(r'[^A-Za-z0-9]').hasMatch(pass)) return 'Agrega un símbolo especial';
     return null;
   }
 
   String? _validateConfirm(String? v) {
-    if (v != _passCtrl.text) return 'Passwords do not match';
+    if (v != _passCtrl.text) return 'Las contraseñas no coinciden';
     return null;
   }
 
-  // ---------- Registro ----------
+  // ---------- Registro con AuthProvider ----------
   Future<void> _signUp() async {
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    setState(() => _error = null);
 
-    try {
-      final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-        email: _emailCtrl.text.trim(),
-        password: _passCtrl.text,
-      );
+    final authProvider = context.read<AuthProvider>();
+    final success = await authProvider.register(
+      email: _emailCtrl.text.trim(),
+      password: _passCtrl.text,
+      name: _nameCtrl.text.trim(),
+    );
 
-      final user = cred.user!;
-      final name = _nameCtrl.text.trim();
+    if (!mounted) return;
 
-      // Guardar datos iniciales de progreso en la colección 'users'
-      try {
-        await user.updateDisplayName(name);
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(user.uid)
-            .set({
-              'name': name,
-              'email': user.email,
-              'unlockedLevel': 1,      // Inicia en el nivel 1
-              'totalVictories': 0,     // 0 victorias iniciales
-              'highScore': 0,          // Récord inicial en 0
-              'createdAt': FieldValue.serverTimestamp(),
-              'updatedAt': FieldValue.serverTimestamp(),
-            })
-            .timeout(const Duration(seconds: 8));
-      } catch (e) {
-        debugPrint('⚠️ No se pudo guardar en Firestore: $e');
-      }
-
-      debugPrint('✅ Registro exitoso: ${user.email}');
-      try {
-        final doc = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(user.uid)
-            .get(const GetOptions(source: Source.server))
-            .timeout(const Duration(seconds: 8));
-        debugPrint('📄 Doc en servidor: ${doc.exists}');
-      } catch (e) {
-        debugPrint('⚠️ Lectura Firestore falló: $e');
-      }
-      // La cuenta ya quedó con sesión iniciada: regresamos a la raíz
-      // y AuthGate muestra la pantalla principal.
-      if (!mounted) return;
+    if (success) {
+      debugPrint('✅ Registro exitoso vía AuthProvider');
       Navigator.of(context).popUntil((route) => route.isFirst);
-    } on FirebaseAuthException catch (e) {
-      debugPrint('❌ Error registro: ${e.code}');
-      if (mounted) setState(() => _error = _mensaje(e.code));
-    } finally {
-      if (mounted) setState(() => _loading = false);
+    } else {
+      setState(() => _error = authProvider.errorMessage);
     }
   }
 
-  String _mensaje(String code) {
-    switch (code) {
-      case 'email-already-in-use':
-        return 'That email is already registered';
-      case 'invalid-email':
-        return 'Invalid email format';
-      case 'weak-password':
-        return 'Password is too weak';
-      case 'operation-not-allowed':
-        return 'Email/password sign-in is not enabled';
-      case 'network-request-failed':
-        return 'No internet connection';
-      default:
-        return 'Sign up error ($code)';
-    }
+  @override
+  Widget build(BuildContext context) {
+    final isLoading = context.watch<AuthProvider>().isLoading;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF0F0E17),
+      appBar: AppBar(
+        title: const Text('Crear Cuenta', style: TextStyle(color: Colors.white)),
+        backgroundColor: const Color(0xFF1E1B2E),
+        iconTheme: const IconThemeData(color: Colors.white),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_error != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0x26FF0000),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.redAccent),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error_outline, color: Colors.redAccent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Campo Nombre
+              TextFormField(
+                controller: _nameCtrl,
+                style: const TextStyle(color: Colors.white),
+                decoration: _inputDeco('Nombre de Samurai', Icons.person),
+                validator: _validateName,
+              ),
+              const SizedBox(height: 14),
+
+              // Campo Email
+              TextFormField(
+                controller: _emailCtrl,
+                style: const TextStyle(color: Colors.white),
+                keyboardType: TextInputType.emailAddress,
+                decoration: _inputDeco('Correo Electrónico', Icons.email),
+                validator: _validateEmail,
+              ),
+              const SizedBox(height: 14),
+
+              // Campo Contraseña
+              TextFormField(
+                controller: _passCtrl,
+                style: const TextStyle(color: Colors.white),
+                obscureText: _obscure,
+                decoration: _inputDeco('Contraseña', Icons.lock).copyWith(
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off, color: Colors.white70),
+                    onPressed: () => setState(() => _obscure = !_obscure),
+                  ),
+                ),
+                validator: _validatePassword,
+              ),
+              const SizedBox(height: 14),
+
+              // Campo Confirmar Contraseña
+              TextFormField(
+                controller: _confirmCtrl,
+                style: const TextStyle(color: Colors.white),
+                obscureText: _obscure,
+                decoration: _inputDeco('Confirmar Contraseña', Icons.lock_outline),
+                validator: _validateConfirm,
+              ),
+              const SizedBox(height: 24),
+
+              // Botón de Registro
+              MaterialButton(
+                height: 50,
+                color: const Color(0xFFD210EB),
+                disabledColor: const Color(0x66D210EB),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                onPressed: isLoading ? null : _signUp,
+                child: isLoading
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                      )
+                    : const Text(
+                        'Registrarse',
+                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _inputDeco(String hint, IconData icon) {
+    return InputDecoration(
+      filled: true,
+      fillColor: const Color(0xFF1E1B2E),
+      hintText: hint,
+      hintStyle: const TextStyle(color: Colors.white54),
+      prefixIcon: Icon(icon, color: const Color(0xFFD210EB)),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFF2E2A44)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFFD210EB), width: 2),
+      ),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+    );
   }
 
   @override
@@ -134,113 +208,5 @@ class _SignUpScreenState extends State<SignUpScreen> {
     _passCtrl.dispose();
     _confirmCtrl.dispose();
     super.dispose();
-  }
-
-  InputDecoration _decoration(String hint, IconData icon, {Widget? suffix}) {
-    return InputDecoration(
-      hintText: hint,
-      prefixIcon: Icon(icon),
-      suffixIcon: suffix,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Create account')),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              children: [
-                TextFormField(
-                  controller: _nameCtrl,
-                  validator: _validateName,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: _decoration('Name', Icons.person),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _emailCtrl,
-                  validator: _validateEmail,
-                  keyboardType: TextInputType.emailAddress,
-                  autocorrect: false,
-                  textCapitalization: TextCapitalization.none,
-                  decoration: _decoration('Email', Icons.email),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _passCtrl,
-                  validator: _validatePassword,
-                  obscureText: _obscure,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: _decoration(
-                    'Password',
-                    Icons.lock,
-                    suffix: IconButton(
-                      icon: Icon(
-                        _obscure ? Icons.visibility : Icons.visibility_off,
-                      ),
-                      onPressed: () => setState(() => _obscure = !_obscure),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Min. 8 characters, with upper and lower case, a number and a symbol.',
-                    style: TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _confirmCtrl,
-                  validator: _validateConfirm,
-                  obscureText: _obscure,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: _decoration('Confirm password', Icons.lock_outline),
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(_error!, style: const TextStyle(color: Colors.red)),
-                ],
-                const SizedBox(height: 20),
-                MaterialButton(
-                  minWidth: size.width,
-                  height: 50,
-                  color: const Color.fromRGBO(210, 16, 235, 0.536),
-                  disabledColor: const Color.fromRGBO(210, 16, 235, 0.536),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  onPressed: _loading ? null : _signUp,
-                  child: _loading
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text(
-                          'Sign up',
-                          style: TextStyle(color: Colors.white),
-                        ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }
