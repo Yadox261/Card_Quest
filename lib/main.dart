@@ -1,11 +1,17 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:card_quest/providers/auth_provider.dart';
 import 'package:card_quest/providers/battle_provider.dart';
+import 'package:card_quest/services/storage_service.dart';
 import 'package:card_quest/screens/login_screen.dart';
 import 'package:card_quest/screens/progress_ranking_screen.dart';
+import 'package:card_quest/screens/custom_cards_screen.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:card_quest/supabase_config.dart';
 import 'firebase_options.dart';
 
 /// Instancia global de Firestore para usar en toda la app
@@ -21,6 +27,17 @@ void main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
   debugPrint('✅ Firebase conectado: ${Firebase.app().options.projectId}');
+
+  // Inicialización de Supabase para almacenamiento de imágenes (Storage)
+  if (SupabaseConfig.supabaseUrl != 'TU_SUPABASE_URL') {
+    await Supabase.initialize(
+      url: SupabaseConfig.supabaseUrl,
+      anonKey: SupabaseConfig.supabaseAnonKey,
+    );
+    debugPrint('✅ Supabase conectado');
+  } else {
+    debugPrint('⚠️ Supabase no configurado aún en lib/supabase_config.dart');
+  }
 
   // Proveedores globales con MultiProvider (Clean Architecture con Provider)
   runApp(
@@ -90,13 +107,87 @@ class AuthGate extends StatelessWidget {
   }
 }
 
-/// Pantalla principal temporal que da acceso al progreso, ranking y cerrar sesión
-class HomeScreen extends StatelessWidget {
+/// Pantalla principal que da acceso al progreso, cartas personalizadas y gestión de avatar
+class HomeScreen extends StatefulWidget {
   final dynamic user;
   const HomeScreen({super.key, required this.user});
 
   @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final StorageService _storageService = StorageService();
+  bool _isUploadingAvatar = false;
+
+  Future<void> _changeAvatar() async {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1B2E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library, color: Color(0xFFD210EB)),
+              title: const Text('Elegir de Galería', style: TextStyle(color: Colors.white)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final picked = await _storageService.pickImage(source: ImageSource.gallery);
+                if (picked != null) {
+                  _uploadNewAvatar(File(picked.path));
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt, color: Color(0xFFD210EB)),
+              title: const Text('Tomar Foto con Cámara', style: TextStyle(color: Colors.white)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final picked = await _storageService.pickImage(source: ImageSource.camera);
+                if (picked != null) {
+                  _uploadNewAvatar(File(picked.path));
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _uploadNewAvatar(File file) async {
+    setState(() => _isUploadingAvatar = true);
+    final authProvider = context.read<AuthProvider>();
+    final newUrl = await authProvider.updateProfileImage(file);
+    if (mounted) {
+      setState(() => _isUploadingAvatar = false);
+      if (newUrl != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('¡Avatar actualizado en Firebase Storage!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(authProvider.errorMessage ?? 'Error al subir avatar'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final authProvider = context.watch<AuthProvider>();
+    final currentUser = authProvider.currentUser ?? widget.user;
+    final photoUrl = currentUser?.photoURL;
+
     return Scaffold(
       backgroundColor: const Color(0xFF0F0E17),
       appBar: AppBar(
@@ -110,7 +201,7 @@ class HomeScreen extends StatelessWidget {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => ProgressRankingScreen(currentUserId: user.uid),
+                  builder: (_) => ProgressRankingScreen(currentUserId: currentUser.uid),
                 ),
               );
             },
@@ -128,20 +219,67 @@ class HomeScreen extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const CircleAvatar(
-                radius: 40,
-                backgroundColor: Color(0xFFD210EB),
-                child: Icon(Icons.shield, size: 45, color: Colors.white),
+              // Avatar interactivo con botón de edición
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  CircleAvatar(
+                    radius: 54,
+                    backgroundColor: const Color(0xFFD210EB),
+                    child: CircleAvatar(
+                      radius: 50,
+                      backgroundColor: const Color(0xFF2A2640),
+                      backgroundImage: (photoUrl != null && photoUrl.isNotEmpty)
+                          ? NetworkImage(photoUrl)
+                          : null,
+                      child: (photoUrl == null || photoUrl.isEmpty)
+                          ? const Icon(Icons.person, size: 55, color: Colors.white70)
+                          : null,
+                    ),
+                  ),
+                  if (_isUploadingAvatar)
+                    const Positioned.fill(
+                      child: CircleAvatar(
+                        backgroundColor: Colors.black54,
+                        child: CircularProgressIndicator(color: Colors.amber),
+                      ),
+                    ),
+                  Positioned(
+                    bottom: 0,
+                    right: 0,
+                    child: GestureDetector(
+                      onTap: _isUploadingAvatar ? null : _changeAvatar,
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Colors.amber,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0xFF0F0E17), width: 2),
+                        ),
+                        child: const Icon(Icons.camera_alt, color: Colors.black, size: 20),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
+              TextButton.icon(
+                onPressed: _isUploadingAvatar ? null : _changeAvatar,
+                icon: const Icon(Icons.edit, size: 16, color: Colors.amber),
+                label: const Text(
+                  'Cambiar Avatar (Firebase Storage)',
+                  style: TextStyle(color: Colors.amber, fontSize: 13, fontWeight: FontWeight.bold),
+                ),
+              ),
+              const SizedBox(height: 10),
               Text(
-                '¡Bienvenido, ${user.displayName ?? user.email}!',
+                '¡Bienvenido, ${currentUser?.displayName ?? currentUser?.email}!',
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Text(
-                'UID: ${user.uid}',
+                'UID: ${currentUser?.uid}',
                 style: const TextStyle(color: Colors.white54, fontSize: 12),
               ),
               const SizedBox(height: 30),
@@ -155,12 +293,31 @@ class HomeScreen extends StatelessWidget {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => ProgressRankingScreen(currentUserId: user.uid),
+                      builder: (_) => ProgressRankingScreen(currentUserId: currentUser.uid),
                     ),
                   );
                 },
                 icon: const Icon(Icons.military_tech, color: Colors.white),
                 label: const Text('Ver Mi Progreso y Ranking', style: TextStyle(color: Colors.white, fontSize: 16)),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1E1B2E),
+                  side: const BorderSide(color: Color(0xFFD210EB), width: 1.5),
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const CustomCardsScreen(),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.style, color: Colors.amber),
+                label: const Text('Cartas con Fotos (Firebase Storage)', style: TextStyle(color: Colors.white, fontSize: 16)),
               ),
             ],
           ),

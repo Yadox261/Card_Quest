@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:card_quest/providers/auth_provider.dart';
+import 'package:card_quest/services/storage_service.dart';
 
 class SignUpScreen extends StatefulWidget {
   const SignUpScreen({super.key});
@@ -15,9 +18,50 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
+  final _storageService = StorageService();
 
+  File? _avatarFile;
   bool _obscure = true;
   String? _error;
+
+  // ---------- Selector de Avatar (Firebase Storage) ----------
+  Future<void> _pickAvatar() async {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1B2E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library, color: Colors.amber),
+              title: const Text('Galería', style: TextStyle(color: Colors.white)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final picked = await _storageService.pickImage(source: ImageSource.gallery);
+                if (picked != null) {
+                  setState(() => _avatarFile = File(picked.path));
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt, color: Colors.amber),
+              title: const Text('Cámara', style: TextStyle(color: Colors.white)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final picked = await _storageService.pickImage(source: ImageSource.camera);
+                if (picked != null) {
+                  setState(() => _avatarFile = File(picked.path));
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   // ---------- Validaciones (RF-01) ----------
   String? _validateName(String? v) {
@@ -62,6 +106,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
       email: _emailCtrl.text.trim(),
       password: _passCtrl.text,
       name: _nameCtrl.text.trim(),
+      avatarFile: _avatarFile,
     );
 
     if (!mounted) return;
@@ -92,6 +137,45 @@ class _SignUpScreenState extends State<SignUpScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Selector visual de Avatar
+              Center(
+                child: Stack(
+                  children: [
+                    CircleAvatar(
+                      radius: 50,
+                      backgroundColor: const Color(0xFF2E2A4A),
+                      backgroundImage: _avatarFile != null ? FileImage(_avatarFile!) : null,
+                      child: _avatarFile == null
+                          ? const Icon(Icons.person, size: 55, color: Colors.white54)
+                          : null,
+                    ),
+                    Positioned(
+                      bottom: 0,
+                      right: 0,
+                      child: GestureDetector(
+                        onTap: _pickAvatar,
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: const BoxDecoration(
+                            color: Colors.amber,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.camera_alt, color: Colors.black, size: 20),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Center(
+                child: Text(
+                  'Elige tu foto de Samurai (opcional)',
+                  style: TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+              ),
+              const SizedBox(height: 20),
+
               if (_error != null) ...[
                 Container(
                   padding: const EdgeInsets.all(12),

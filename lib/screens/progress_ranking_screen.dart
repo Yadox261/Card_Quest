@@ -101,10 +101,15 @@ class ProgressRankingScreen extends StatelessWidget {
               ),
               child: Column(
                 children: [
-                  const CircleAvatar(
+                  CircleAvatar(
                     radius: 36,
-                    backgroundColor: Color(0xFFD210EB),
-                    child: Icon(Icons.shield, size: 40, color: Colors.white),
+                    backgroundColor: const Color(0xFFD210EB),
+                    backgroundImage: (profile.avatarUrl != null && profile.avatarUrl!.isNotEmpty)
+                        ? NetworkImage(profile.avatarUrl!)
+                        : null,
+                    child: (profile.avatarUrl == null || profile.avatarUrl!.isEmpty)
+                        ? const Icon(Icons.person, size: 40, color: Colors.white)
+                        : null,
                   ),
                   const SizedBox(height: 12),
                   Text(

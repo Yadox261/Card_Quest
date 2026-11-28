@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:card_quest/services/auth_service.dart';
 import 'package:card_quest/services/progress_ranking_service.dart';
+import 'package:card_quest/services/storage_service.dart';
 
 /// Posibles estados de la autenticación
 enum AuthStatus {
@@ -17,6 +19,7 @@ enum AuthStatus {
 class AuthProvider with ChangeNotifier {
   final AuthService _authService;
   final ProgressRankingService _progressService;
+  final StorageService _storageService;
 
   StreamSubscription<User?>? _authStateSubscription;
 
@@ -28,8 +31,10 @@ class AuthProvider with ChangeNotifier {
   AuthProvider({
     AuthService? authService,
     ProgressRankingService? progressService,
+    StorageService? storageService,
   })  : _authService = authService ?? AuthService(),
-        _progressService = progressService ?? ProgressRankingService() {
+        _progressService = progressService ?? ProgressRankingService(),
+        _storageService = storageService ?? StorageService() {
     _initAuthListener();
   }
 
@@ -68,11 +73,12 @@ class AuthProvider with ChangeNotifier {
     }
   }
 
-  /// Registra un nuevo usuario e inicializa su documento en Firestore
+  /// Registra un nuevo usuario, sube avatar si se seleccionó, e inicializa su documento en Firestore
   Future<bool> register({
     required String email,
     required String password,
     required String name,
+    File? avatarFile,
   }) async {
     _setLoading(true);
     _clearError();
@@ -86,11 +92,28 @@ class AuthProvider with ChangeNotifier {
 
       final user = credential.user;
       if (user != null) {
+        String? avatarUrl;
+
+        // Subir avatar a Firebase Storage si el usuario seleccionó uno
+        if (avatarFile != null) {
+          try {
+            avatarUrl = await _storageService.uploadAvatar(
+              uid: user.uid,
+              imageFile: avatarFile,
+            );
+            // Actualizar photoURL en FirebaseAuth
+            await user.updatePhotoURL(avatarUrl);
+          } catch (storageErr) {
+            debugPrint('Advertencia: No se pudo subir el avatar: $storageErr');
+          }
+        }
+
         // Inicializar documento en Firestore según el esquema oficial (RF-01 / RF-11)
         await _progressService.initializeUserProfile(
           uid: user.uid,
           displayName: name.trim().isNotEmpty ? name.trim() : 'Samurai Novato',
           email: user.email,
+          avatarUrl: avatarUrl,
         );
       }
 
@@ -100,6 +123,27 @@ class AuthProvider with ChangeNotifier {
       _setError(e.toString());
       _setLoading(false);
       return false;
+    }
+  }
+
+  /// Actualiza la foto de perfil del usuario actual
+  Future<String?> updateProfileImage(File newImageFile) async {
+    if (_currentUser == null) return null;
+    _setLoading(true);
+    try {
+      final url = await _storageService.uploadAvatar(
+        uid: _currentUser!.uid,
+        imageFile: newImageFile,
+      );
+      await _currentUser!.updatePhotoURL(url);
+      await _progressService.updateAvatarUrl(uid: _currentUser!.uid, avatarUrl: url);
+      notifyListeners();
+      _setLoading(false);
+      return url;
+    } catch (e) {
+      _setError(e.toString());
+      _setLoading(false);
+      return null;
     }
   }
 

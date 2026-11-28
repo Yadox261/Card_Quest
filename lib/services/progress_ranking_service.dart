@@ -15,6 +15,7 @@ class ProgressRankingService {
     required String uid,
     required String displayName,
     String? email,
+    String? avatarUrl,
   }) async {
     final docRef = _firestore.collection(usersCollection).doc(uid);
     final docSnap = await docRef.get();
@@ -23,13 +24,30 @@ class ProgressRankingService {
       final initialProfile = UserProfileModel(
         uid: uid,
         displayName: displayName,
+        avatarUrl: avatarUrl,
         highestUnlockedLevel: 1, // El nivel 1 inicia desbloqueado (RF-05)
         wins: 0,
         bestScoresByLevel: {},
         totalScore: 0,
       );
       await docRef.set(initialProfile.toMap());
+    } else if (avatarUrl != null) {
+      await docRef.update({
+        'avatarUrl': avatarUrl,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
     }
+  }
+
+  /// Actualiza la foto de perfil del usuario en Firestore
+  Future<void> updateAvatarUrl({
+    required String uid,
+    required String avatarUrl,
+  }) async {
+    await _firestore.collection(usersCollection).doc(uid).update({
+      'avatarUrl': avatarUrl,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
   }
 
   /// Escucha el perfil del usuario en tiempo real con StreamBuilder
