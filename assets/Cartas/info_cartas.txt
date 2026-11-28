@@ -1,0 +1,56 @@
+cartas
+
+Samurái Errante (tropa)
+- Coste: 3 de energía.
+- Ataque: 2.
+- Vida: 4.
+- Habilidad: Al entrar en juego, inflige 2 de daño a un enemigo.
+
+Rey Espectral — Tropa
+- Coste: 2 de energía.
+- Ataque: 1.
+- Vida: 3.
+- Habilidad propuesta: Al entrar en juego, invoca un Espectro aliado.
+-Afinidad: Oscura
+
+Rosa Eterna — Objeto
+- Coste: 1 de energía.
+- Efecto: Restaura 3 puntos de vida a tu héroe.
+- Afinidad: Magia natural.
+- Color de categoría: Violeta.
+
+Guardia Espectral
+
+-Tipo: Tropa
+-Coste: 1
+-Ataque: 1
+-Vida: 1
+-Habilidad: Al entrar en juego, hace 4 de daño al enemigo.
+-Afinidad: Oscura
+
+Muro de Huesos
+
+-Tipo: Estructura
+-Coste: 1
+-Ataque: 0
+-Vida: 5
+-Habilidad: Añade 5 de escudo al jugador.
+-Afinidad: Oscura
+
+Fuego Infernal
+
+-Tipo: Efecto
+-Coste: 2
+-Ataque: 0
+-Vida: 0
+-Habilidad: Hace 7 de daño al enemigo.
+-Afinidad: Fuego
+
+Catedral Carmesí
+
+-Tipo: Campo
+-Coste: 2
+-Ataque: 0
+-Daño / Vida: 0
+-Habilidad: Aumenta en 2 el daño de los ataques y efectos.
+-Afinidad: Oscura

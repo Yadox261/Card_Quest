@@ -1,52 +1,62 @@
-/// Tipo de efecto principal que ejecuta la carta al ser jugada
+/// Tipo de carta según info_cartas.txt
+enum CardCategory {
+  tropa,      // Tropa
+  objeto,     // Objeto
+  estructura, // Estructura
+  efecto,     // Efecto
+  campo,      // Campo
+}
+
+/// Tipo de efecto principal en combate
 enum CardType {
   attack,  // Inflige daño a los puntos de vida del enemigo
   defense, // Proporciona escudo temporal al jugador para absorber daño
   heal,    // Restaura puntos de vida al jugador (hasta el maximo de 30)
-  special, // Efectos especiales (ej. robo de cartas)
+  special, // Efectos especiales (ej. robo de cartas, campo, invocacion)
 }
 
-/// Modelo de datos que representa una carta dentro de Card Quest (Seccion 6 del documento)
+/// Modelo de datos completo para una carta dentro de Card Quest
 class CardModel {
-  /// Identificador unico de instancia de la carta
   final String id;
-
-  /// Nombre visible de la carta (ej. 'Golpe', 'Escudo', 'Pocion', 'Fuego')
   final String name;
-
-  /// Costo de energia por turno para poder jugarla
   final int energyCost;
-
-  /// Valor del efecto: cantidad de daño, escudo o curacion
-  final int value;
-
-  /// Tipo de carta (ataque, defensa, curacion o especial)
+  final int attack;
+  final int health;
+  final int value; // Valor de efecto (daño/escudo/cura)
+  final CardCategory category;
   final CardType type;
-
-  /// Descripcion detallada del efecto segun las reglas del documento
-  final String description;
-
-  /// URL de imagen personalizada opcional (Firebase Storage)
-  final String? imageUrl;
+  final String affinity; // 'Oscura', 'Magia natural', 'Fuego', etc.
+  final String ability;  // Descripción de la habilidad o efecto
+  String get description => ability;
+  final String? imageUrl; // URL en Supabase Storage o asset local
 
   const CardModel({
     required this.id,
     required this.name,
     required this.energyCost,
+    this.attack = 0,
+    this.health = 0,
     required this.value,
+    this.category = CardCategory.tropa,
     required this.type,
-    required this.description,
+    this.affinity = 'Neutral',
+    String? ability,
+    String? description,
     this.imageUrl,
-  });
+  }) : ability = ability ?? description ?? '';
 
   Map<String, dynamic> toMap() {
     return {
       'id': id,
       'name': name,
       'energyCost': energyCost,
+      'attack': attack,
+      'health': health,
       'value': value,
+      'category': category.name,
       'type': type.name,
-      'description': description,
+      'affinity': affinity,
+      'ability': ability,
       'imageUrl': imageUrl,
     };
   }
@@ -56,13 +66,48 @@ class CardModel {
       id: id ?? map['id'] ?? '',
       name: map['name'] ?? '',
       energyCost: (map['energyCost'] as num?)?.toInt() ?? 1,
+      attack: (map['attack'] as num?)?.toInt() ?? 0,
+      health: (map['health'] as num?)?.toInt() ?? 0,
       value: (map['value'] as num?)?.toInt() ?? 0,
+      category: CardCategory.values.firstWhere(
+        (c) => c.name == map['category'],
+        orElse: () => CardCategory.tropa,
+      ),
       type: CardType.values.firstWhere(
         (t) => t.name == map['type'],
         orElse: () => CardType.attack,
       ),
-      description: map['description'] ?? '',
+      affinity: map['affinity'] ?? 'Neutral',
+      ability: map['ability'] ?? map['description'] ?? '',
       imageUrl: map['imageUrl'],
+    );
+  }
+
+  CardModel copyWith({
+    String? id,
+    String? name,
+    int? energyCost,
+    int? attack,
+    int? health,
+    int? value,
+    CardCategory? category,
+    CardType? type,
+    String? affinity,
+    String? ability,
+    String? imageUrl,
+  }) {
+    return CardModel(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      energyCost: energyCost ?? this.energyCost,
+      attack: attack ?? this.attack,
+      health: health ?? this.health,
+      value: value ?? this.value,
+      category: category ?? this.category,
+      type: type ?? this.type,
+      affinity: affinity ?? this.affinity,
+      ability: ability ?? this.ability,
+      imageUrl: imageUrl ?? this.imageUrl,
     );
   }
 }

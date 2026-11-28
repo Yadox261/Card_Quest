@@ -1,11 +1,14 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:card_quest/models/card_model.dart';
+import 'package:card_quest/services/card_service.dart';
+import 'package:card_quest/services/card_template_helper.dart';
 import 'package:card_quest/services/storage_service.dart';
+import 'package:card_quest/screens/card_3d_rotation_modal.dart';
 
-/// Pantalla para crear y personalizar cartas con imagen subida a Firebase Storage
+/// Pantalla donde las demás cartas cargan sus imágenes locales de assets/Cartas,
+/// y se permite única y exclusivamente subir la imagen de la carta 'Rey Espectral' a Supabase Storage.
 class CustomCardsScreen extends StatefulWidget {
   const CustomCardsScreen({super.key});
 
@@ -14,22 +17,42 @@ class CustomCardsScreen extends StatefulWidget {
 }
 
 class _CustomCardsScreenState extends State<CustomCardsScreen> {
-  final _storageService = StorageService();
-  final _firestore = FirebaseFirestore.instance;
+  final CardService _cardService = CardService();
+  final StorageService _storageService = StorageService();
 
-  void _openCardDialog([CardModel? existingCard]) {
+  @override
+  void initState() {
+    super.initState();
+    _autoSeedIfEmpty();
+  }
+
+  /// Inicializa o sincroniza todas las cartas con sus URLs en Supabase Storage
+  Future<void> _autoSeedIfEmpty() async {
+    for (final template in CardTemplateHelper.defaultTemplates) {
+      final existing = await _cardService.getCardById(template.id);
+      if (existing == null) {
+        await _cardService.createCard(template);
+      } else if (existing.imageUrl == null || !existing.imageUrl!.startsWith('http')) {
+        // Actualiza el documento para que contenga la URL pública de Supabase
+        await _cardService.updateCard(template);
+      }
+    }
+  }
+
+  /// Abre el modal exclusivo para subir la imagen del Rey Espectral
+  void _openUploadReyEspectralModal(CardModel reyEspectral) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF1E1B2E),
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => _CardFormSheet(
-        existingCard: existingCard,
+      builder: (ctx) => _UploadReyEspectralSheet(
+        card: reyEspectral,
         storageService: _storageService,
-        onSave: (card) async {
-          await _firestore.collection('custom_cards').doc(card.id).set(card.toMap());
+        onUploaded: (updatedCard) async {
+          await _cardService.updateCard(updatedCard);
         },
       ),
     );
@@ -40,64 +63,47 @@ class _CustomCardsScreenState extends State<CustomCardsScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFF0F0E17),
       appBar: AppBar(
-        title: const Text('Cartas Personalizadas', style: TextStyle(color: Colors.white)),
+        title: const Text('Cartas de Card Quest', style: TextStyle(color: Colors.white)),
         backgroundColor: const Color(0xFF1E1B2E),
         iconTheme: const IconThemeData(color: Colors.white),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFFD210EB),
-        onPressed: () => _openCardDialog(),
-        icon: const Icon(Icons.add_photo_alternate, color: Colors.white),
-        label: const Text('Nueva Carta', style: TextStyle(color: Colors.white)),
-      ),
-      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: _firestore.collection('custom_cards').snapshots(),
+      body: StreamBuilder<List<CardModel>>(
+        stream: _cardService.getCardsStream(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator(color: Color(0xFFD210EB)));
           }
 
-          final docs = snapshot.data?.docs ?? [];
-          if (docs.isEmpty) {
+          final cards = snapshot.data ?? [];
+          if (cards.isEmpty) {
             return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.style, size: 70, color: Colors.white24),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'No hay cartas personalizadas aún.',
-                    style: TextStyle(color: Colors.white70, fontSize: 16),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Toca el botón para crear una y subir su ilustración a Firebase Storage.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white38, fontSize: 13),
-                  ),
-                ],
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD210EB)),
+                onPressed: _autoSeedIfEmpty,
+                icon: const Icon(Icons.refresh, color: Colors.white),
+                label: const Text('Cargar Cartas', style: TextStyle(color: Colors.white)),
               ),
             );
           }
-
-          final cards = docs.map((d) => CardModel.fromMap(d.data(), id: d.id)).toList();
 
           return GridView.builder(
             padding: const EdgeInsets.all(16),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
-              childAspectRatio: 0.68,
+              childAspectRatio: 0.60,
               crossAxisSpacing: 14,
               mainAxisSpacing: 14,
             ),
             itemCount: cards.length,
             itemBuilder: (context, index) {
               final card = cards[index];
-              return _CardPreviewTile(
+              final isRey = card.id == 'rey_espectral' || card.name.toLowerCase().contains('rey espectral');
+
+              return _CardTile(
                 card: card,
-                onDelete: () async {
-                  await _firestore.collection('custom_cards').doc(card.id).delete();
-                },
+                isReyEspectral: isRey,
+                onTap: () => Card3DRotationModal.show(context, card),
+                onUploadPressed: isRey ? () => _openUploadReyEspectralModal(card) : null,
               );
             },
           );
@@ -107,230 +113,325 @@ class _CustomCardsScreenState extends State<CustomCardsScreen> {
   }
 }
 
-class _CardPreviewTile extends StatelessWidget {
+class _CardTile extends StatelessWidget {
   final CardModel card;
-  final VoidCallback onDelete;
+  final bool isReyEspectral;
+  final VoidCallback? onUploadPressed;
+  final VoidCallback? onTap;
 
-  const _CardPreviewTile({required this.card, required this.onDelete});
+  const _CardTile({
+    required this.card,
+    required this.isReyEspectral,
+    this.onUploadPressed,
+    this.onTap,
+  });
 
-  Color _typeColor(CardType type) {
-    switch (type) {
-      case CardType.attack:
-        return Colors.redAccent;
-      case CardType.defense:
-        return Colors.blueAccent;
-      case CardType.heal:
-        return Colors.greenAccent;
-      case CardType.special:
+  Color _categoryColor(CardCategory cat) {
+    switch (cat) {
+      case CardCategory.tropa:
+        return Colors.orangeAccent;
+      case CardCategory.objeto:
         return Colors.purpleAccent;
+      case CardCategory.estructura:
+        return Colors.cyanAccent;
+      case CardCategory.efecto:
+        return Colors.redAccent;
+      case CardCategory.campo:
+        return Colors.tealAccent;
     }
+  }
+
+  Widget _buildCardImage() {
+    final img = card.imageUrl;
+
+    // 1. Imagen subida a Supabase Storage (URL pública HTTPS)
+    if (img != null && img.startsWith('http')) {
+      return Image.network(
+        img,
+        fit: BoxFit.cover,
+        loadingBuilder: (ctx, child, progress) {
+          if (progress == null) return child;
+          return Container(
+            color: const Color(0xFF2A2640),
+            child: const Center(
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.amber),
+            ),
+          );
+        },
+        errorBuilder: (ctx, err, stack) => _placeholderImage(),
+      );
+    }
+
+    // 2. Imagen local agregada en assets/Cartas/
+    if (img != null && img.startsWith('assets/')) {
+      return Image.asset(
+        img,
+        fit: BoxFit.cover,
+        errorBuilder: (ctx, err, stack) => _placeholderImage(),
+      );
+    }
+
+    // 3. Sin imagen aún (Especialmente Rey Espectral antes de subir)
+    return _placeholderImage();
+  }
+
+  Widget _placeholderImage() {
+    return Container(
+      color: const Color(0xFF2A2640),
+      child: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              isReyEspectral ? Icons.cloud_upload : Icons.image,
+              size: 36,
+              color: isReyEspectral ? Colors.amber : Colors.white24,
+            ),
+            if (isReyEspectral) ...[
+              const SizedBox(height: 4),
+              const Text(
+                'Subir Ilustración',
+                style: TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final color = _typeColor(card.type);
+    final catColor = _categoryColor(card.category);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E1B2E),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withOpacity(0.6), width: 2),
-        boxShadow: [
-          BoxShadow(
-            color: color.withOpacity(0.2),
-            blurRadius: 8,
-            offset: const Offset(0, 4),
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E1B2E),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isReyEspectral ? Colors.amber : catColor.withOpacity(0.5),
+            width: isReyEspectral ? 2 : 1.5,
           ),
-        ],
-      ),
-      child: Stack(
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Imagen subida a Firebase Storage o placeholder
-              ClipRRect(
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                child: SizedBox(
-                  height: 110,
-                  width: double.infinity,
-                  child: card.imageUrl != null && card.imageUrl!.isNotEmpty
-                      ? Image.network(
-                          card.imageUrl!,
-                          fit: BoxFit.cover,
-                          loadingBuilder: (ctx, child, progress) {
-                            if (progress == null) return child;
-                            return Container(
-                              color: const Color(0xFF2A2640),
-                              child: const Center(
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.amber),
-                              ),
-                            );
-                          },
-                          errorBuilder: (ctx, error, stackTrace) => Container(
-                            color: const Color(0xFF2A2640),
-                            child: const Icon(Icons.broken_image, color: Colors.white38),
-                          ),
-                        )
-                      : Container(
-                          color: const Color(0xFF2A2640),
-                          child: Icon(Icons.image, size: 40, color: Colors.white24),
-                        ),
+          boxShadow: [
+            BoxShadow(
+              color: (isReyEspectral ? Colors.amber : catColor).withOpacity(0.18),
+              blurRadius: 8,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Imagen superior
+            Stack(
+              children: [
+                ClipRRect(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+                  child: SizedBox(
+                    height: 110,
+                    width: double.infinity,
+                    child: _buildCardImage(),
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(8.0),
+
+                // Badge de Costo
+                Positioned(
+                  top: 6,
+                  left: 6,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.black87,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.amber, width: 1),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.bolt, size: 12, color: Colors.amber),
+                        Text(
+                          '${card.energyCost}',
+                          style: const TextStyle(color: Colors.amber, fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Botón exclusivo de Subida en la carta de Rey Espectral
+                if (isReyEspectral)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: InkWell(
+                      onTap: onUploadPressed,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.amber,
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 4)],
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.upload, size: 14, color: Colors.black),
+                            SizedBox(width: 2),
+                            Text(
+                              'SUBIR',
+                              style: TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+
+            // Detalles de la carta
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       card.name,
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 14),
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      card.description,
-                      style: const TextStyle(color: Colors.white60, fontSize: 11),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 8),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: Colors.amber.withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.bolt, size: 12, color: Colors.amber),
-                              Text('${card.energyCost}', style: const TextStyle(color: Colors.amber, fontSize: 11)),
-                            ],
+                        Text(
+                          card.category.name.toUpperCase(),
+                          style: TextStyle(color: catColor, fontSize: 10, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            '• ${card.affinity}',
+                            style: const TextStyle(color: Colors.white54, fontSize: 10),
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: color.withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            '+${card.value} ${card.type.name.toUpperCase()}',
-                            style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold),
-                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Expanded(
+                      child: Text(
+                        card.ability,
+                        style: const TextStyle(color: Colors.white60, fontSize: 10),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const Divider(color: Colors.white12, height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.colorize, size: 12, color: Colors.redAccent),
+                            const SizedBox(width: 2),
+                            Text('${card.attack}', style: const TextStyle(color: Colors.white, fontSize: 11)),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            const Icon(Icons.favorite, size: 12, color: Colors.greenAccent),
+                            const SizedBox(width: 2),
+                            Text('${card.health}', style: const TextStyle(color: Colors.white, fontSize: 11)),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            const Icon(Icons.flash_on, size: 12, color: Colors.purpleAccent),
+                            const SizedBox(width: 2),
+                            Text('${card.value}', style: const TextStyle(color: Colors.white, fontSize: 11)),
+                          ],
                         ),
                       ],
                     ),
                   ],
                 ),
               ),
-            ],
-          ),
-          Positioned(
-            top: 4,
-            right: 4,
-            child: InkWell(
-              onTap: onDelete,
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: const BoxDecoration(
-                  color: Colors.black54,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.close, size: 16, color: Colors.white70),
-              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _CardFormSheet extends StatefulWidget {
-  final CardModel? existingCard;
+/// Hoja modal que restringe la subida únicamente para la carta del Rey Espectral
+class _UploadReyEspectralSheet extends StatefulWidget {
+  final CardModel card;
   final StorageService storageService;
-  final Future<void> Function(CardModel) onSave;
+  final Future<void> Function(CardModel) onUploaded;
 
-  const _CardFormSheet({
-    this.existingCard,
+  const _UploadReyEspectralSheet({
+    required this.card,
     required this.storageService,
-    required this.onSave,
+    required this.onUploaded,
   });
 
   @override
-  State<_CardFormSheet> createState() => _CardFormSheetState();
+  State<_UploadReyEspectralSheet> createState() => _UploadReyEspectralSheetState();
 }
 
-class _CardFormSheetState extends State<_CardFormSheet> {
-  final _formKey = GlobalKey<FormState>();
-  late TextEditingController _nameCtrl;
-  late TextEditingController _descCtrl;
-  late TextEditingController _costCtrl;
-  late TextEditingController _valueCtrl;
-  CardType _selectedType = CardType.attack;
-
-  File? _selectedImageFile;
-  String? _existingImageUrl;
+class _UploadReyEspectralSheetState extends State<_UploadReyEspectralSheet> {
+  File? _selectedFile;
+  String? _selectedFileName;
   bool _isUploading = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _nameCtrl = TextEditingController(text: widget.existingCard?.name ?? '');
-    _descCtrl = TextEditingController(text: widget.existingCard?.description ?? '');
-    _costCtrl = TextEditingController(text: (widget.existingCard?.energyCost ?? 1).toString());
-    _valueCtrl = TextEditingController(text: (widget.existingCard?.value ?? 5).toString());
-    _selectedType = widget.existingCard?.type ?? CardType.attack;
-    _existingImageUrl = widget.existingCard?.imageUrl;
-  }
+  String? _errorMessage;
 
   Future<void> _pickImage() async {
+    setState(() => _errorMessage = null);
+
     final picked = await widget.storageService.pickImage(source: ImageSource.gallery);
-    if (picked != null) {
-      setState(() => _selectedImageFile = File(picked.path));
-    }
+    if (picked == null) return;
+
+    final fileName = picked.name;
+
+    setState(() {
+      _selectedFile = File(picked.path);
+      _selectedFileName = fileName;
+    });
   }
 
-  Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+  Future<void> _upload() async {
+    if (_selectedFile == null) return;
     setState(() => _isUploading = true);
 
     try {
-      final cardId = widget.existingCard?.id ?? DateTime.now().millisecondsSinceEpoch.toString();
-      String? imageUrl = _existingImageUrl;
-
-      // Si seleccionó una nueva foto -> Subir a Firebase Storage
-      if (_selectedImageFile != null) {
-        imageUrl = await widget.storageService.uploadCardImage(
-          cardId: cardId,
-          imageFile: _selectedImageFile!,
-        );
-      }
-
-      final newCard = CardModel(
-        id: cardId,
-        name: _nameCtrl.text.trim(),
-        energyCost: int.tryParse(_costCtrl.text.trim()) ?? 1,
-        value: int.tryParse(_valueCtrl.text.trim()) ?? 0,
-        type: _selectedType,
-        description: _descCtrl.text.trim(),
-        imageUrl: imageUrl,
+      // Subir a Supabase Storage en el bucket 'imagenes'
+      final downloadUrl = await widget.storageService.uploadCardImage(
+        cardId: 'rey_espectral',
+        imageFile: _selectedFile!,
       );
 
-      await widget.onSave(newCard);
+      // Asignar los parámetros exactos del txt para el Rey Espectral con la nueva URL
+      final updatedRey = widget.card.copyWith(
+        imageUrl: downloadUrl,
+      );
 
-      if (mounted) Navigator.pop(context);
+      await widget.onUploaded(updatedRey);
+
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('¡Imagen del Rey Espectral subida con éxito a Supabase Storage!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
-        );
+        setState(() => _errorMessage = 'Error al subir imagen: $e');
       }
     } finally {
       if (mounted) setState(() => _isUploading = false);
@@ -343,160 +444,113 @@ class _CardFormSheetState extends State<_CardFormSheet> {
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
-        top: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+        top: 24,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
-      child: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Text(
-                widget.existingCard == null ? 'Crear Carta con Imagen' : 'Editar Carta',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(color: Colors.amber.withOpacity(0.2), shape: BoxShape.circle),
+                child: const Icon(Icons.cloud_upload, color: Colors.amber),
               ),
-              const SizedBox(height: 16),
-
-              // Botón / Vista previa de imagen a subir a Firebase Storage
-              GestureDetector(
-                onTap: _pickImage,
-                child: Container(
-                  height: 130,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF2A2640),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.amber.withOpacity(0.5), width: 1.5),
-                  ),
-                  child: _selectedImageFile != null
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(11),
-                          child: Image.file(_selectedImageFile!, fit: BoxFit.cover, width: double.infinity),
-                        )
-                      : (_existingImageUrl != null && _existingImageUrl!.isNotEmpty
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(11),
-                              child: Image.network(_existingImageUrl!, fit: BoxFit.cover, width: double.infinity),
-                            )
-                          : const Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.add_photo_alternate, size: 40, color: Colors.amber),
-                                SizedBox(height: 8),
-                                Text(
-                                  'Seleccionar ilustración de carta\n(Subir a Firebase Storage)',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: Colors.white70, fontSize: 12),
-                                ),
-                              ],
-                            )),
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              TextFormField(
-                controller: _nameCtrl,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  labelText: 'Nombre de la Carta',
-                  labelStyle: TextStyle(color: Colors.white70),
-                  filled: true,
-                  fillColor: Color(0xFF2A2640),
-                ),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null,
-              ),
-              const SizedBox(height: 12),
-
-              TextFormField(
-                controller: _descCtrl,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  labelText: 'Descripción del Efecto',
-                  labelStyle: TextStyle(color: Colors.white70),
-                  filled: true,
-                  fillColor: Color(0xFF2A2640),
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _costCtrl,
-                      keyboardType: TextInputType.number,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: const InputDecoration(
-                        labelText: 'Costo Energía',
-                        labelStyle: TextStyle(color: Colors.white70),
-                        filled: true,
-                        fillColor: Color(0xFF2A2640),
-                      ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Subir Rey Espectral',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _valueCtrl,
-                      keyboardType: TextInputType.number,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: const InputDecoration(
-                        labelText: 'Valor (Efecto)',
-                        labelStyle: TextStyle(color: Colors.white70),
-                        filled: true,
-                        fillColor: Color(0xFF2A2640),
-                      ),
+                    Text(
+                      'Solo esta carta permite subida a Storage',
+                      style: TextStyle(fontSize: 12, color: Colors.white54),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              DropdownButtonFormField<CardType>(
-                value: _selectedType,
-                dropdownColor: const Color(0xFF2A2640),
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  labelText: 'Tipo de Carta',
-                  labelStyle: TextStyle(color: Colors.white70),
-                  filled: true,
-                  fillColor: Color(0xFF2A2640),
-                ),
-                items: CardType.values.map((t) {
-                  return DropdownMenuItem(
-                    value: t,
-                    child: Text(t.name.toUpperCase()),
-                  );
-                }).toList(),
-                onChanged: (val) {
-                  if (val != null) setState(() => _selectedType = val);
-                },
-              ),
-              const SizedBox(height: 20),
-
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFD210EB),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                onPressed: _isUploading ? null : _submit,
-                icon: _isUploading
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                      )
-                    : const Icon(Icons.cloud_upload, color: Colors.white),
-                label: Text(
-                  _isUploading ? 'Subiendo a Storage...' : 'Guardar Carta',
-                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                  ],
                 ),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 16),
+
+          // Selector de imagen
+          GestureDetector(
+            onTap: _pickImage,
+            child: Container(
+              height: 160,
+              decoration: BoxDecoration(
+                color: const Color(0xFF2A2640),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.amber, width: 1.5),
+              ),
+              child: _selectedFile != null
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Image.file(_selectedFile!, fit: BoxFit.cover, width: double.infinity),
+                    )
+                  : Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.photo_library, size: 45, color: Colors.amber),
+                        const SizedBox(height: 8),
+                        Text(
+                          _selectedFileName ?? 'Toca para seleccionar tu imagen descargada',
+                          style: const TextStyle(color: Colors.white70, fontSize: 13),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          '(Se asignará exclusivamente a la carta del Rey Espectral)',
+                          style: TextStyle(color: Colors.amberAccent, fontSize: 11),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0x33FF0000),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.redAccent),
+              ),
+              child: Text(
+                _errorMessage!,
+                style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 20),
+
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.amber,
+              foregroundColor: Colors.black,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: (_selectedFile == null || _isUploading) ? null : _upload,
+            icon: _isUploading
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2),
+                  )
+                : const Icon(Icons.cloud_upload),
+            label: Text(
+              _isUploading ? 'Subiendo a Supabase Storage...' : 'Subir a Supabase Storage',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+            ),
+          ),
+        ],
       ),
     );
   }
