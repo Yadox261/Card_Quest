@@ -77,6 +77,7 @@ flutter:
   assets:
     - assets/samurai-hero.riv
     - assets/card_quest.png
+    - assets/Tablero.jpg
     - assets/Cartas/
   #   - images/a_dot_ham.jpeg
 

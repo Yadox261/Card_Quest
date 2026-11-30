@@ -64,20 +64,30 @@ class BattleProvider with ChangeNotifier {
   String get enemyIntent => _enemyIntent;
 
   // ============================================================
-  // 3. MAZO Y CICLADO ESTILO CLASH ROYALE (8 cartas, 4 en mano + siguiente en cola)
+  // 3. MAZO, CICLADO Y TABLERO (4 espacios para Jugador y 4 para Enemigo)
   // ============================================================
 
   static const int maxHandSize = 4; // 4 cartas visibles en mano como Clash Royale
+  static const int boardSlotsCount = 4; // 4 casillas en el tablero por lado
 
   final List<CardModel> _deck = []; // Cola de rotación
   final List<CardModel> _hand = [];
 
+  // Tablero: 4 espacios para jugador y 4 para enemigo
+  final List<CardModel?> _playerBoard = List.filled(boardSlotsCount, null);
+  final List<CardModel?> _enemyBoard = List.filled(boardSlotsCount, null);
+
   List<CardModel> get hand => List.unmodifiable(_hand);
   List<CardModel> get deck => List.unmodifiable(_deck);
+  List<CardModel?> get playerBoard => List.unmodifiable(_playerBoard);
+  List<CardModel?> get enemyBoard => List.unmodifiable(_enemyBoard);
   List<CardModel> get discardPile => const []; // En Clash Royale no hay descarte estático, cicla a la cola
 
   /// Siguiente carta en el ciclo (próxima a entrar en mano, como en Clash Royale)
   CardModel? get nextCard => _deck.isNotEmpty ? _deck.first : null;
+
+  // Deck de cartas del enemigo
+  final List<CardModel> _enemyDeck = [];
 
   // ============================================================
   // 4. ESTADO DE LA BATALLA Y RESULTADOS
@@ -118,6 +128,12 @@ class BattleProvider with ChangeNotifier {
 
     _deck.clear();
     _hand.clear();
+    _enemyDeck.clear();
+
+    for (int i = 0; i < boardSlotsCount; i++) {
+      _playerBoard[i] = null;
+      _enemyBoard[i] = null;
+    }
 
     if (customDeck != null && customDeck.isNotEmpty) {
       _deck.addAll(customDeck);
@@ -135,6 +151,15 @@ class BattleProvider with ChangeNotifier {
       ]);
     }
 
+    // Configurar baraja temática para el enemigo según el nivel
+    _enemyDeck.addAll([
+      CardModel(id: 'e_atk1', name: 'Garra Sombría', energyCost: 1, value: _currentLevel.enemyDamage, type: CardType.attack, description: 'Ataque enemigo'),
+      CardModel(id: 'e_atk2', name: 'Embate Feroz', energyCost: 1, value: _currentLevel.enemyDamage, type: CardType.attack, description: 'Ataque enemigo'),
+      const CardModel(id: 'e_def1', name: 'Armadura Oscura', energyCost: 1, value: 4, type: CardType.defense, description: 'Escudo del enemigo'),
+      const CardModel(id: 'e_heal1', name: 'Regeneración', energyCost: 2, value: 4, type: CardType.heal, description: 'Cura 4 HP'),
+      CardModel(id: 'e_atk3', name: 'Golpe Brutal', energyCost: 2, value: _currentLevel.enemyDamage + 2, type: CardType.attack, description: 'Ataque fuerte'),
+    ]);
+
     // Comienza el combate con el mazo barajado y mano cargada
     _shuffleDeck();
     _drawCardsUntilFull(); // Al iniciar roba 4 cartas a la mano
@@ -142,10 +167,12 @@ class BattleProvider with ChangeNotifier {
   }
 
   // ============================================================
-  // ACCIÓN DEL JUGADOR: JUGAR CARTA (RF-08)
+  // ACCIÓN DEL JUGADOR: COLOCAR / JUGAR CARTA EN UN ESPACIO DEL TABLERO
   // ============================================================
 
-  bool playCard(CardModel card) {
+  /// Permite arrastrar y jugar una carta en 1 de los 4 espacios del tablero del jugador (0 a 3)
+  bool playCardToSlot(CardModel card, int slotIndex) {
+    if (slotIndex < 0 || slotIndex >= boardSlotsCount) return false;
     if (isGameOver || !_isPlayerTurn || _isActionResolving) return false;
     if (!_hand.contains(card)) return false;
     if (_currentEnergy < card.energyCost) return false;
@@ -154,6 +181,9 @@ class BattleProvider with ChangeNotifier {
 
     // Descontar costo de energía
     _currentEnergy -= card.energyCost;
+
+    // Colocar carta en el espacio del tablero del jugador
+    _playerBoard[slotIndex] = card;
 
     // Aplicar efecto de la carta
     switch (card.type) {
@@ -164,7 +194,6 @@ class BattleProvider with ChangeNotifier {
         _playerShield += card.value;
         break;
       case CardType.heal:
-        // La vida nunca supera el máximo de 30 (Sección 6)
         _playerHp = min(maxPlayerHp, _playerHp + card.value);
         break;
       case CardType.special:
@@ -173,9 +202,9 @@ class BattleProvider with ChangeNotifier {
 
     // CICLADO CLASH ROYALE:
     // Al jugar la carta, se remueve de la mano y se manda al final del mazo (cola).
-    // Inmediatamente entra la siguiente carta disponible al slot libre.
+    // Inmediatamente entra la siguiente carta disponible al slot libre de mano.
     _hand.remove(card);
-    _deck.add(card); // Pasa al final del ciclo de 8 cartas
+    _deck.add(card); // Pasa al final del ciclo
 
     if (_deck.isNotEmpty) {
       _hand.add(_deck.removeAt(0)); // Entra la siguiente carta de la cola
@@ -189,8 +218,15 @@ class BattleProvider with ChangeNotifier {
     return true;
   }
 
+  /// Método compatible por si se toca directamente la carta (busca el primer espacio libre o el índice 0)
+  bool playCard(CardModel card) {
+    int targetSlot = _playerBoard.indexWhere((slot) => slot == null);
+    if (targetSlot == -1) targetSlot = 0;
+    return playCardToSlot(card, targetSlot);
+  }
+
   // ============================================================
-  // TURNO DEL ENEMIGO (RF-09 / Sección 6)
+  // TURNO DEL ENEMIGO (RF-09 / Sección 6 + JUEGO DE CARTAS EN SU TABLERO)
   // ============================================================
 
   Future<void> endPlayerTurn() async {
@@ -201,19 +237,37 @@ class BattleProvider with ChangeNotifier {
     _turnsCompleted++;
     notifyListeners();
 
-    // Pausa visual para la animación/acción del rival (1.2 segundos)
-    await Future.delayed(const Duration(milliseconds: 1200));
+    // Pausa visual para la animación/acción del rival (1 segundo)
+    await Future.delayed(const Duration(milliseconds: 1000));
 
     // Regla de IA del enemigo (Sección 6):
     // "Si su vida es 30% o menos, cura 4 puntos una sola vez por combate; en otro caso ataca con su daño configurado"
     final enemyHpThreshold = (_currentLevel.enemyMaxHealth * 0.30).ceil();
 
+    CardModel enemyCard;
     if (_enemyHp <= enemyHpThreshold && !_enemyHasHealedOnce) {
       // Curación del enemigo (una sola vez)
+      enemyCard = const CardModel(
+        id: 'e_heal',
+        name: 'Regeneración',
+        energyCost: 2,
+        value: 4,
+        type: CardType.heal,
+        description: 'El enemigo cura 4 puntos de vida',
+      );
       _enemyHp = min(_currentLevel.enemyMaxHealth, _enemyHp + 4);
       _enemyHasHealedOnce = true;
     } else {
-      // Ataque del enemigo
+      // Ataque del enemigo utilizando su carta de combate
+      enemyCard = CardModel(
+        id: 'e_atk_${DateTime.now().millisecondsSinceEpoch}',
+        name: '${_currentLevel.enemyName} - Golpe',
+        energyCost: 1,
+        value: _currentLevel.enemyDamage,
+        type: CardType.attack,
+        description: 'Ataque feroz del enemigo',
+      );
+
       int remainingDamage = _currentLevel.enemyDamage;
 
       // El escudo absorbe daño antes que la vida
@@ -228,6 +282,13 @@ class BattleProvider with ChangeNotifier {
         _playerHp = max(0, _playerHp - remainingDamage);
       }
     }
+
+    // Colocar la carta del enemigo en uno de sus 4 espacios (primer espacio libre o rotación)
+    int enemySlot = _enemyBoard.indexWhere((slot) => slot == null);
+    if (enemySlot == -1) {
+      enemySlot = _turnsCompleted % boardSlotsCount;
+    }
+    _enemyBoard[enemySlot] = enemyCard;
 
     _checkBattleEnd();
 

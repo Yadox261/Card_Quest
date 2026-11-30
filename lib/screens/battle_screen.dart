@@ -93,22 +93,17 @@ class _BattleScreenState extends State<BattleScreen> {
             // 1. ZONA SUPERIOR: ARENA DEL ENEMIGO (Rive, HP, Intención)
             _buildEnemyArena(battle),
 
-            // 2. STATUS DEL JUGADOR: HP, Escudo y Energía (Rayos)
-            _buildPlayerStatusBar(battle),
-
-            // 3. CENTRO / ARENA DE COMBATE O MENSAJE DE RESULTADO
+            // 2. TABLERO DE COMBATE (Fondo Tablero.jpg + 4 Espacios Enemigo + 4 Espacios Jugador)
             Expanded(
               child: battle.isGameOver
                   ? _buildGameOverOverlay(battle)
-                  : const Center(
-                      child: Text(
-                        '⚔️ Selecciona y juega tus cartas para atacar o defender',
-                        style: TextStyle(color: Colors.white24, fontSize: 12),
-                      ),
-                    ),
+                  : _buildBattleBoard(battle),
             ),
 
-            // 4. BANDEJA DE CARTAS ESTILO CLASH ROYALE (4 en mano + Slot Siguiente)
+            // 3. STATUS DEL JUGADOR: HP (Vida), Escudo y Energía (Rayos)
+            _buildPlayerStatusBar(battle),
+
+            // 4. BANDEJA DE CARTAS ESTILO CLASH ROYALE (4 en mano arrastrables + Slot Siguiente)
             _buildClashRoyaleCardBar(battle),
 
             // 5. BARRA DE CONTROL INFERIOR (Terminar Turno limpia sin solapamientos)
@@ -189,6 +184,205 @@ class _BattleScreenState extends State<BattleScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Tablero con la textura assets/Tablero.jpg y los 4 espacios de cada bando
+  Widget _buildBattleBoard(BattleProvider battle) {
+    return Container(
+      width: double.infinity,
+      decoration: const BoxDecoration(
+        image: DecorationImage(
+          image: AssetImage('assets/Tablero.jpg'),
+          fit: BoxFit.cover,
+        ),
+      ),
+      child: Container(
+        color: Colors.black.withOpacity(0.40), // Tinte suave para contraste óptimo
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            // FILA ENEMIGA (4 ESPACIOS)
+            Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: const [
+                    Icon(Icons.shield_outlined, color: Colors.redAccent, size: 12),
+                    SizedBox(width: 4),
+                    Text(
+                      'ZONA ENEMIGA',
+                      style: TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: List.generate(BattleProvider.boardSlotsCount, (index) {
+                    final card = battle.enemyBoard[index];
+                    return _buildBoardSlot(
+                      slotIndex: index,
+                      card: card,
+                      isPlayerSide: false,
+                      onCardDropped: null,
+                    );
+                  }),
+                ),
+              ],
+            ),
+
+            // LÍNEA DIVISORIA CENTRAL DEL TABLERO
+            Row(
+              children: [
+                const Expanded(child: Divider(color: Colors.white24, thickness: 1)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white24),
+                    ),
+                    child: const Text(
+                      '⚔️ ARRASTRA AQUÍ TUS CARTAS',
+                      style: TextStyle(color: Colors.amber, fontSize: 9, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+                const Expanded(child: Divider(color: Colors.white24, thickness: 1)),
+              ],
+            ),
+
+            // FILA DEL JUGADOR (4 ESPACIOS DONDE ARRASTRAR)
+            Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: List.generate(BattleProvider.boardSlotsCount, (index) {
+                    final card = battle.playerBoard[index];
+                    return _buildBoardSlot(
+                      slotIndex: index,
+                      card: card,
+                      isPlayerSide: true,
+                      onCardDropped: (droppedCard) {
+                        battle.playCardToSlot(droppedCard, index);
+                      },
+                    );
+                  }),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: const [
+                    Icon(Icons.shield, color: Colors.cyanAccent, size: 12),
+                    SizedBox(width: 4),
+                    Text(
+                      'TU ZONA DE DEFENSA / ATAQUE',
+                      style: TextStyle(color: Colors.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Espacio individual en el tablero (DragTarget si es del jugador)
+  Widget _buildBoardSlot({
+    required int slotIndex,
+    required CardModel? card,
+    required bool isPlayerSide,
+    required void Function(CardModel)? onCardDropped,
+  }) {
+    final borderColor = isPlayerSide ? Colors.cyanAccent : Colors.redAccent;
+
+    if (!isPlayerSide || onCardDropped == null) {
+      return _renderSlotBox(card, borderColor, isHighlight: false);
+    }
+
+    return DragTarget<CardModel>(
+      onWillAcceptWithDetails: (details) {
+        final battle = context.read<BattleProvider>();
+        return battle.isPlayerTurn &&
+            !battle.isActionResolving &&
+            battle.currentEnergy >= details.data.energyCost &&
+            !battle.isGameOver;
+      },
+      onAcceptWithDetails: (details) {
+        onCardDropped(details.data);
+      },
+      builder: (context, candidateData, rejectedData) {
+        final isHovered = candidateData.isNotEmpty;
+        return _renderSlotBox(card, isHovered ? Colors.amber : borderColor, isHighlight: isHovered);
+      },
+    );
+  }
+
+  Widget _renderSlotBox(CardModel? card, Color borderColor, {required bool isHighlight}) {
+    return Container(
+      width: 72,
+      height: 94,
+      decoration: BoxDecoration(
+        color: isHighlight ? Colors.amber.withOpacity(0.25) : const Color(0xFF130E24).withOpacity(0.85),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isHighlight ? Colors.amber : borderColor.withOpacity(0.65),
+          width: isHighlight ? 2.0 : 1.2,
+        ),
+        boxShadow: isHighlight
+            ? [BoxShadow(color: Colors.amber.withOpacity(0.5), blurRadius: 8, spreadRadius: 1)]
+            : null,
+      ),
+      child: card == null
+          ? Center(
+              child: Icon(
+                Icons.add_circle_outline,
+                size: 20,
+                color: borderColor.withOpacity(0.35),
+              ),
+            )
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  (card.imageUrl != null && card.imageUrl!.startsWith('http'))
+                      ? Image.network(card.imageUrl!, fit: BoxFit.cover)
+                      : (card.imageUrl != null && card.imageUrl!.startsWith('assets/')
+                          ? Image.asset(card.imageUrl!, fit: BoxFit.cover)
+                          : Container(
+                              color: const Color(0xFF231A3D),
+                              child: Center(
+                                child: Text(
+                                  card.name,
+                                  style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            )),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: Container(
+                      color: Colors.black87,
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text(
+                        '${card.type == CardType.attack ? "⚔️" : (card.type == CardType.defense ? "🛡️" : "💖")} ${card.value}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
     );
   }
 
@@ -286,7 +480,7 @@ class _BattleScreenState extends State<BattleScreen> {
           if (nextCard != null)
             const VerticalDivider(color: Colors.white12, width: 14),
 
-          // Las 4 cartas activas en mano
+          // Las 4 cartas activas en mano (Arrastrables al tablero o jugables por toque)
           Expanded(
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -296,15 +490,39 @@ class _BattleScreenState extends State<BattleScreen> {
                     battle.currentEnergy >= card.energyCost &&
                     !battle.isGameOver;
 
+                final cardWidget = _CompactBattleCard(
+                  card: card,
+                  canPlay: canPlay,
+                  onPlay: () => battle.playCard(card),
+                  onLongPress: () => Card3DRotationModal.show(context, card),
+                );
+
                 return Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 3),
-                    child: _CompactBattleCard(
-                      card: card,
-                      canPlay: canPlay,
-                      onPlay: () => battle.playCard(card),
-                      onLongPress: () => Card3DRotationModal.show(context, card),
-                    ),
+                    child: canPlay
+                        ? Draggable<CardModel>(
+                            data: card,
+                            feedback: Material(
+                              color: Colors.transparent,
+                              child: SizedBox(
+                                width: 85,
+                                height: 130,
+                                child: _CompactBattleCard(
+                                  card: card,
+                                  canPlay: true,
+                                  onPlay: () {},
+                                  onLongPress: () {},
+                                ),
+                              ),
+                            ),
+                            childWhenDragging: Opacity(
+                              opacity: 0.25,
+                              child: cardWidget,
+                            ),
+                            child: cardWidget,
+                          )
+                        : cardWidget,
                   ),
                 );
               }).toList(),
