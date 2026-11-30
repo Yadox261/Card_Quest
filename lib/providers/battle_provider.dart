@@ -64,18 +64,20 @@ class BattleProvider with ChangeNotifier {
   String get enemyIntent => _enemyIntent;
 
   // ============================================================
-  // 3. MAZO, MANO Y DESCARTE (Mano máxima 5, Mazo inicial de 10 cartas)
+  // 3. MAZO Y CICLADO ESTILO CLASH ROYALE (8 cartas, 4 en mano + siguiente en cola)
   // ============================================================
 
-  static const int maxHandSize = 5;
+  static const int maxHandSize = 4; // 4 cartas visibles en mano como Clash Royale
 
-  final List<CardModel> _deck = [];
+  final List<CardModel> _deck = []; // Cola de rotación
   final List<CardModel> _hand = [];
-  final List<CardModel> _discardPile = [];
 
   List<CardModel> get hand => List.unmodifiable(_hand);
   List<CardModel> get deck => List.unmodifiable(_deck);
-  List<CardModel> get discardPile => List.unmodifiable(_discardPile);
+  List<CardModel> get discardPile => const []; // En Clash Royale no hay descarte estático, cicla a la cola
+
+  /// Siguiente carta en el ciclo (próxima a entrar en mano, como en Clash Royale)
+  CardModel? get nextCard => _deck.isNotEmpty ? _deck.first : null;
 
   // ============================================================
   // 4. ESTADO DE LA BATALLA Y RESULTADOS
@@ -97,8 +99,8 @@ class BattleProvider with ChangeNotifier {
     startBattle(levelNumber: levelNumber);
   }
 
-  /// Inicia el combate configurando el nivel solicitado (1 a 5)
-  void startBattle({int levelNumber = 1}) {
+  /// Inicia el combate configurando el nivel solicitado (1 a 5) y el mazo personalizado
+  void startBattle({int levelNumber = 1, List<CardModel>? customDeck}) {
     final levelIndex = (levelNumber - 1).clamp(0, LevelConfig.officialLevels.length - 1);
     _currentLevel = LevelConfig.officialLevels[levelIndex];
 
@@ -114,35 +116,28 @@ class BattleProvider with ChangeNotifier {
     _calculatedScore = 0;
     _updateEnemyIntent();
 
-    // RF-06: Mazo inicial de diez instancias con repeticiones permitidas:
-    // cuatro Golpes, tres Escudos, dos Pociones y un Fuego.
     _deck.clear();
     _hand.clear();
-    _discardPile.clear();
 
-    _deck.addAll([
-      // 4 Golpes (Costo 1, Daño 4)
-      const CardModel(id: 'golpe_1', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
-      const CardModel(id: 'golpe_2', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
-      const CardModel(id: 'golpe_3', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
-      const CardModel(id: 'golpe_4', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
+    if (customDeck != null && customDeck.isNotEmpty) {
+      _deck.addAll(customDeck);
+    } else {
+      // Mazo inicial estándar de 8 cartas
+      _deck.addAll([
+        const CardModel(id: 'golpe_1', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
+        const CardModel(id: 'golpe_2', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
+        const CardModel(id: 'golpe_3', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
+        const CardModel(id: 'escudo_1', name: 'Escudo', energyCost: 1, value: 5, type: CardType.defense, description: 'Añade 5 de escudo'),
+        const CardModel(id: 'escudo_2', name: 'Escudo', energyCost: 1, value: 5, type: CardType.defense, description: 'Añade 5 de escudo'),
+        const CardModel(id: 'escudo_3', name: 'Escudo', energyCost: 1, value: 5, type: CardType.defense, description: 'Añade 5 de escudo'),
+        const CardModel(id: 'pocion_1', name: 'Poción', energyCost: 2, value: 6, type: CardType.heal, description: 'Cura 6 puntos de vida'),
+        const CardModel(id: 'fuego_1', name: 'Fuego', energyCost: 2, value: 7, type: CardType.attack, description: 'Inflige 7 de daño de fuego'),
+      ]);
+    }
 
-      // 3 Escudos (Costo 1, Añade 5 de escudo)
-      const CardModel(id: 'escudo_1', name: 'Escudo', energyCost: 1, value: 5, type: CardType.defense, description: 'Añade 5 de escudo'),
-      const CardModel(id: 'escudo_2', name: 'Escudo', energyCost: 1, value: 5, type: CardType.defense, description: 'Añade 5 de escudo'),
-      const CardModel(id: 'escudo_3', name: 'Escudo', energyCost: 1, value: 5, type: CardType.defense, description: 'Añade 5 de escudo'),
-
-      // 2 Pociones (Costo 2, Cura 6)
-      const CardModel(id: 'pocion_1', name: 'Poción', energyCost: 2, value: 6, type: CardType.heal, description: 'Cura 6 puntos de vida'),
-      const CardModel(id: 'pocion_2', name: 'Poción', energyCost: 2, value: 6, type: CardType.heal, description: 'Cura 6 puntos de vida'),
-
-      // 1 Fuego (Costo 2, Daño 7)
-      const CardModel(id: 'fuego_1', name: 'Fuego', energyCost: 2, value: 7, type: CardType.attack, description: 'Inflige 7 de daño de fuego'),
-    ]);
-
-    // Comienza el combate con el mazo barajado, mano vacía y descarte vacío
+    // Comienza el combate con el mazo barajado y mano cargada
     _shuffleDeck();
-    _drawCardsUntilFull(); // Al iniciar el turno roba hasta tener 5 cartas
+    _drawCardsUntilFull(); // Al iniciar roba 4 cartas a la mano
     notifyListeners();
   }
 
@@ -176,9 +171,15 @@ class BattleProvider with ChangeNotifier {
         break;
     }
 
-    // Pasa de la mano al descarte
+    // CICLADO CLASH ROYALE:
+    // Al jugar la carta, se remueve de la mano y se manda al final del mazo (cola).
+    // Inmediatamente entra la siguiente carta disponible al slot libre.
     _hand.remove(card);
-    _discardPile.add(card);
+    _deck.add(card); // Pasa al final del ciclo de 8 cartas
+
+    if (_deck.isNotEmpty) {
+      _hand.add(_deck.removeAt(0)); // Entra la siguiente carta de la cola
+    }
 
     _updateEnemyIntent();
     _checkBattleEnd();
@@ -198,10 +199,6 @@ class BattleProvider with ChangeNotifier {
     _isActionResolving = true;
     _isPlayerTurn = false;
     _turnsCompleted++;
-
-    // Al finalizar el turno, las cartas restantes en mano pasan al descarte
-    _discardPile.addAll(_hand);
-    _hand.clear();
     notifyListeners();
 
     // Pausa visual para la animación/acción del rival (1.2 segundos)
@@ -242,10 +239,10 @@ class BattleProvider with ChangeNotifier {
     }
   }
 
-  /// Al iniciar cada turno del jugador (Sección 6):
+  /// Al iniciar cada turno del jugador:
   /// - Su escudo vuelve a cero
   /// - Su energía vuelve a 3
-  /// - Roba hasta tener 5 cartas (máximo de 5)
+  /// - La mano mantiene sus 4 cartas activas en ciclo
   void _startPlayerTurn() {
     _isPlayerTurn = true;
     _playerShield = 0;
@@ -256,23 +253,10 @@ class BattleProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  // ============================================================
-  // ROBO Y BARAJAJE (Sección 6)
-  // ============================================================
-
-  /// Roba hasta tener cinco cartas en mano
+  /// Llena la mano hasta tener 4 cartas activas del ciclo
   void _drawCardsUntilFull() {
-    while (_hand.length < maxHandSize) {
-      if (_deck.isEmpty) {
-        if (_discardPile.isEmpty) break; // Si no hay cartas en ningún lado, roba lo posible
-        // Si se agota el mazo al robar, se baraja el descarte para formar uno nuevo
-        _deck.addAll(_discardPile);
-        _discardPile.clear();
-        _shuffleDeck();
-      }
-      if (_deck.isNotEmpty) {
-        _hand.add(_deck.removeLast());
-      }
+    while (_hand.length < maxHandSize && _deck.isNotEmpty) {
+      _hand.add(_deck.removeAt(0));
     }
   }
 

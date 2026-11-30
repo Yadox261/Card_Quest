@@ -5,6 +5,7 @@ Samurái Errante (tropa)
 - Ataque: 2.
 - Vida: 4.
 - Habilidad: Al entrar en juego, inflige 2 de daño a un enemigo.
+-Afinidad: Sangre
 
 Rey Espectral — Tropa
 - Coste: 2 de energía.
@@ -54,3 +55,13 @@ Catedral Carmesí
 -Daño / Vida: 0
 -Habilidad: Aumenta en 2 el daño de los ataques y efectos.
 -Afinidad: Oscura
+
+Catedral Sombría — Estructura
+- Coste: 3 de energía.
+- Habilidad: Al entrar en juego, otorga +1 de energía por turno.
+- Afinidad: Oscuridad / Sangre.
+
+Veneno de la Muerte — Objeto
+- Coste: 1 de energía.
+- Efecto: Inflige 2 puntos de daño de veneno a un enemigo.
+- Afinidad: Oscuridad.

@@ -50,15 +50,29 @@ class ProgressRankingService {
     });
   }
 
-  /// Escucha el perfil del usuario en tiempo real con StreamBuilder
+  /// Escucha el perfil del usuario en tiempo real con soporte Offline First.
+  /// includeMetadataChanges: true permite recibir cambios locales inmediatamente
+  /// incluso si el dispositivo está sin conexión a internet.
   Stream<UserProfileModel?> streamUserProfile(String uid) {
     return _firestore
         .collection(usersCollection)
         .doc(uid)
-        .snapshots()
+        .snapshots(includeMetadataChanges: true)
         .map((snapshot) {
       if (!snapshot.exists) return null;
       return UserProfileModel.fromFirestore(snapshot);
+    });
+  }
+
+  /// Escucha el Ranking Global con soporte Offline First (lee de caché si no hay red)
+  Stream<List<ScoreModel>> streamGlobalRanking({int limit = 50}) {
+    return _firestore
+        .collection(scoresCollection)
+        .orderBy('points', descending: true)
+        .limit(limit)
+        .snapshots(includeMetadataChanges: true)
+        .map((snapshot) {
+      return snapshot.docs.map((doc) => ScoreModel.fromFirestore(doc)).toList();
     });
   }
 

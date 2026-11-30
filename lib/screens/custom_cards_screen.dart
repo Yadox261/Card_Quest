@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:card_quest/models/card_model.dart';
 import 'package:card_quest/services/card_service.dart';
 import 'package:card_quest/services/card_template_helper.dart';
+import 'package:card_quest/services/auto_card_sync_service.dart';
 import 'package:card_quest/services/storage_service.dart';
 import 'package:card_quest/screens/card_3d_rotation_modal.dart';
 
@@ -23,20 +24,8 @@ class _CustomCardsScreenState extends State<CustomCardsScreen> {
   @override
   void initState() {
     super.initState();
-    _autoSeedIfEmpty();
-  }
-
-  /// Inicializa o sincroniza todas las cartas con sus URLs en Supabase Storage
-  Future<void> _autoSeedIfEmpty() async {
-    for (final template in CardTemplateHelper.defaultTemplates) {
-      final existing = await _cardService.getCardById(template.id);
-      if (existing == null) {
-        await _cardService.createCard(template);
-      } else if (existing.imageUrl == null || !existing.imageUrl!.startsWith('http')) {
-        // Actualiza el documento para que contenga la URL pública de Supabase
-        await _cardService.updateCard(template);
-      }
-    }
+    // Ejecuta sincronización automática leyendo info_cartas.txt y subiendo imágenes nuevas
+    AutoCardSyncService().syncAllCards();
   }
 
   /// Abre el modal exclusivo para subir la imagen del Rey Espectral
@@ -79,7 +68,7 @@ class _CustomCardsScreenState extends State<CustomCardsScreen> {
             return Center(
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD210EB)),
-                onPressed: _autoSeedIfEmpty,
+                onPressed: () => AutoCardSyncService().syncAllCards(),
                 icon: const Icon(Icons.refresh, color: Colors.white),
                 label: const Text('Cargar Cartas', style: TextStyle(color: Colors.white)),
               ),
@@ -103,7 +92,9 @@ class _CustomCardsScreenState extends State<CustomCardsScreen> {
                 card: card,
                 isReyEspectral: isRey,
                 onTap: () => Card3DRotationModal.show(context, card),
-                onUploadPressed: isRey ? () => _openUploadReyEspectralModal(card) : null,
+                onUploadPressed: (isRey && (card.imageUrl == null || card.imageUrl!.isEmpty))
+                    ? () => _openUploadReyEspectralModal(card)
+                    : null,
               );
             },
           );
@@ -260,8 +251,8 @@ class _CardTile extends StatelessWidget {
                   ),
                 ),
 
-                // Botón exclusivo de Subida en la carta de Rey Espectral
-                if (isReyEspectral)
+                // Botón de Subida solo si la carta aún no tiene imagen asignada
+                if (onUploadPressed != null)
                   Positioned(
                     top: 6,
                     right: 6,
