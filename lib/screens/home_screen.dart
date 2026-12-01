@@ -8,6 +8,7 @@ import 'package:card_quest/providers/connectivity_provider.dart';
 import 'package:card_quest/services/storage_service.dart';
 import 'package:card_quest/services/progress_ranking_service.dart';
 import 'package:card_quest/models/user_profile_model.dart';
+import 'package:card_quest/models/level_config.dart';
 import 'package:card_quest/screens/battle_screen.dart';
 import 'package:card_quest/screens/custom_cards_screen.dart';
 import 'package:card_quest/screens/progress_ranking_screen.dart';
@@ -63,6 +64,150 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  /// Abre un selector modal con los 5 niveles oficiales de campaña.
+  /// Permite elegir el nivel desbloqueado contra el cual combatir o rejugar niveles anteriores.
+  void _showCampaignLevelSelector({
+    required String userId,
+    required String displayName,
+    required int unlockedLevel,
+  }) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF161226),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final bottomInset = MediaQuery.of(ctx).padding.bottom;
+        final maxSheetHeight = MediaQuery.of(ctx).size.height * 0.85;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxSheetHeight),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(18, 16, 18, 20 + bottomInset),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+              // Indicador superior del modal
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'SELECCIONA NIVEL DE CAMPAÑA',
+                style: TextStyle(
+                  color: Colors.amber,
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Desbloqueado hasta el Nivel $unlockedLevel de ${LevelConfig.officialLevels.length}',
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+              const SizedBox(height: 14),
+
+              // Lista de los 5 niveles oficiales
+              ...LevelConfig.officialLevels.map((level) {
+                final isUnlocked = level.levelNumber <= unlockedLevel;
+                final isCurrentMax = level.levelNumber == unlockedLevel;
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: isUnlocked ? const Color(0xFF211A36) : const Color(0xFF130F21),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isCurrentMax
+                          ? Colors.amber
+                          : (isUnlocked ? const Color(0xFFD210EB).withOpacity(0.5) : Colors.white10),
+                      width: isCurrentMax ? 1.5 : 1,
+                    ),
+                  ),
+                  child: ListTile(
+                    enabled: isUnlocked,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                    leading: CircleAvatar(
+                      backgroundColor: isUnlocked
+                          ? (isCurrentMax ? Colors.amber : const Color(0xFFD210EB))
+                          : Colors.white10,
+                      child: Icon(
+                        isUnlocked ? Icons.sports_kabaddi : Icons.lock,
+                        color: isUnlocked ? (isCurrentMax ? Colors.black : Colors.white) : Colors.white38,
+                        size: 20,
+                      ),
+                    ),
+                    title: Text(
+                      'Nivel ${level.levelNumber}: ${level.enemyName}',
+                      style: TextStyle(
+                        color: isUnlocked ? Colors.white : Colors.white38,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '❤️ ${level.enemyMaxHealth} HP  •  ⚔️ ${level.enemyDamage} Daño base',
+                      style: TextStyle(
+                        color: isUnlocked ? Colors.white60 : Colors.white24,
+                        fontSize: 11,
+                      ),
+                    ),
+                    trailing: isUnlocked
+                        ? Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: isCurrentMax ? Colors.amber : const Color(0xFFD210EB),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              isCurrentMax ? 'ACTUAL' : 'JUGAR',
+                              style: TextStyle(
+                                color: isCurrentMax ? Colors.black : Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          )
+                        : const Text(
+                            'BLOQUEADO',
+                            style: TextStyle(color: Colors.white24, fontSize: 10, fontWeight: FontWeight.bold),
+                          ),
+                    onTap: isUnlocked
+                        ? () {
+                            Navigator.pop(ctx);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => BattleScreen(
+                                  userId: userId,
+                                  userName: displayName,
+                                  levelNumber: level.levelNumber,
+                                ),
+                              ),
+                            );
+                          }
+                        : null,
+                  ),
+                );
+              }),
+            ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -378,28 +523,21 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 12),
 
-                      // Tarjeta 1: MODO COMBATE (Botón principal destacado)
+                      // Tarjeta 1: MODO COMBATE CON SELECTOR DE NIVELES (1 a 5)
                       _buildGameModeCard(
                         title: 'Modo Batalla',
-                        subtitle: 'Pelea contra criaturas y supera el Nivel $unlockedLevel',
+                        subtitle: 'Elige tu nivel (1-$unlockedLevel desbloqueado) y entra a la arena',
                         icon: Icons.sports_kabaddi,
                         badgeText: 'CAMPAÑA',
                         gradientColors: [const Color(0xFF6B117A), const Color(0xFFD210EB)],
                         buttonColor: Colors.amber,
                         buttonTextColor: Colors.black,
-                        buttonText: 'ENTRAR EN COMBATE',
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => BattleScreen(
-                                userId: currentUser.uid,
-                                userName: displayName,
-                                levelNumber: unlockedLevel,
-                              ),
-                            ),
-                          );
-                        },
+                        buttonText: 'ELEGIR NIVEL Y COMBATIR',
+                        onTap: () => _showCampaignLevelSelector(
+                          userId: currentUser.uid,
+                          displayName: displayName,
+                          unlockedLevel: unlockedLevel,
+                        ),
                       ),
                       const SizedBox(height: 14),
 

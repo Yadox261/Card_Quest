@@ -10,11 +10,14 @@ enum BattleStatus {
   defeat,     // El jugador fue derrotado (playerHp <= 0)
 }
 
-/// Gestor de estado del combate ajustado estrictamente a las reglas de la Sección 6
-/// del documento de requerimientos oficiales de Card Quest.
+/// Gestor de estado del combate ajustado a las reglas de la Sección 6
+/// del documento de requerimientos oficiales de Card Quest, ampliado con:
+/// - Tablero táctico de 4 vs 4 carriles.
+/// - Habilidades reales de cartas especiales, estructuras, campos y veneno.
+/// - IA enemiga equipada con su propio mazo de cartas con ilustraciones.
 class BattleProvider with ChangeNotifier {
   // ============================================================
-  // 1. REGLAS DE VIDA (Jugador: 30 HP máx, Enemigo según nivel)
+  // 1. REGLAS DE VIDA Y ESCUDO (Jugador: 30 HP máx, Enemigo según nivel)
   // ============================================================
 
   /// Jugador: 30 de vida máxima fija (Sección 6)
@@ -28,21 +31,37 @@ class BattleProvider with ChangeNotifier {
   /// Escudo del jugador (persiste durante el turno enemigo y se reinicia al inicio de su turno)
   int _playerShield = 0;
 
+  /// Escudo del enemigo generado por estructuras/cartas defensivas (ej. Muro de Huesos)
+  int _enemyShield = 0;
+
+  /// Estado de veneno activo sobre el enemigo (turnos restantes y daño por turno)
+  int _enemyPoisonTurns = 0;
+  int _enemyPoisonDamage = 0;
+
   /// Getters de lectura
   int get playerHp => _playerHp;
   int get enemyHp => _enemyHp;
   int get enemyMaxHp => _currentLevel.enemyMaxHealth;
   int get playerShield => _playerShield;
+  int get enemyShield => _enemyShield;
+  int get enemyPoisonTurns => _enemyPoisonTurns;
+  int get enemyPoisonDamage => _enemyPoisonDamage;
   LevelConfig get currentLevel => _currentLevel;
 
   // ============================================================
-  // 2. ENERGÍA Y TURNOS
+  // 2. ENERGÍA, BONOS PASIVOS Y TURNOS
   // ============================================================
 
-  /// Jugador: 3 de energía por turno (Sección 6)
+  /// Energía base por turno (Sección 6)
   static const int maxEnergy = 3;
   int _currentEnergy = maxEnergy;
   int get currentEnergy => _currentEnergy;
+
+  /// Energía máxima efectiva sumando bonos de estructuras activas (ej. Catedral Sombría: +1)
+  int get effectiveMaxEnergy => maxEnergy + _calculateBoardEnergyBonus();
+
+  /// Bono pasivo de daño otorgado por cartas de Campo activas (ej. Catedral Carmesí: +2)
+  int get damageBonus => _calculateBoardDamageBonus();
 
   /// Contador de turnos completados (usado en la fórmula de puntaje)
   int _turnsCompleted = 0;
@@ -63,31 +82,52 @@ class BattleProvider with ChangeNotifier {
   String _enemyIntent = 'Atacar';
   String get enemyIntent => _enemyIntent;
 
+  /// Próxima carta real que la IA jugará en su turno
+  CardModel? _plannedEnemyCard;
+  CardModel? get plannedEnemyCard => _plannedEnemyCard;
+
+  /// Resumen breve del último evento ocurrido en combate para feedback visual
+  String _lastBattleLog = 'Arrastra tus cartas a cualquiera de tus 4 espacios';
+  String get lastBattleLog => _lastBattleLog;
+
   // ============================================================
   // 3. MAZO, CICLADO Y TABLERO (4 espacios para Jugador y 4 para Enemigo)
   // ============================================================
 
-  static const int maxHandSize = 4; // 4 cartas visibles en mano como Clash Royale
-  static const int boardSlotsCount = 4; // 4 casillas en el tablero por lado
+  /// Cantidad máxima de cartas que el jugador mantiene activas y visibles en su mano (estilo Clash Royale)
+  static const int maxHandSize = 4;
 
-  final List<CardModel> _deck = []; // Cola de rotación
+  /// Cantidad de casillas/espacios tácticos disponibles en el tablero para cada bando
+  static const int boardSlotsCount = 4;
+
+  /// Mazo de rotación continua (cola de cartas por salir)
+  final List<CardModel> _deck = [];
+
+  /// Mano actual visible de 4 cartas
   final List<CardModel> _hand = [];
 
-  // Tablero: 4 espacios para jugador y 4 para enemigo
+  /// Tablero del jugador: almacena las cartas colocadas en las 4 casillas (0 a 3) y su vida restante
   final List<CardModel?> _playerBoard = List.filled(boardSlotsCount, null);
+  final List<int> _playerBoardHp = List.filled(boardSlotsCount, 0);
+
+  /// Tablero del enemigo: almacena las cartas jugadas por la IA en sus 4 casillas y su vida restante
   final List<CardModel?> _enemyBoard = List.filled(boardSlotsCount, null);
+  final List<int> _enemyBoardHp = List.filled(boardSlotsCount, 0);
 
   List<CardModel> get hand => List.unmodifiable(_hand);
   List<CardModel> get deck => List.unmodifiable(_deck);
   List<CardModel?> get playerBoard => List.unmodifiable(_playerBoard);
+  List<int> get playerBoardHp => List.unmodifiable(_playerBoardHp);
   List<CardModel?> get enemyBoard => List.unmodifiable(_enemyBoard);
+  List<int> get enemyBoardHp => List.unmodifiable(_enemyBoardHp);
   List<CardModel> get discardPile => const []; // En Clash Royale no hay descarte estático, cicla a la cola
 
-  /// Siguiente carta en el ciclo (próxima a entrar en mano, como en Clash Royale)
+  /// Siguiente carta en el ciclo (próxima a entrar en mano, mostrada en el slot de previsualización)
   CardModel? get nextCard => _deck.isNotEmpty ? _deck.first : null;
 
-  // Deck de cartas del enemigo
+  /// Baraja temática de cartas reales con imágenes que la IA enemiga utiliza durante la partida
   final List<CardModel> _enemyDeck = [];
+  final Random _random = Random();
 
   // ============================================================
   // 4. ESTADO DE LA BATALLA Y RESULTADOS
@@ -117,6 +157,9 @@ class BattleProvider with ChangeNotifier {
     _playerHp = maxPlayerHp;
     _enemyHp = _currentLevel.enemyMaxHealth;
     _playerShield = 0;
+    _enemyShield = 0;
+    _enemyPoisonTurns = 0;
+    _enemyPoisonDamage = 0;
     _currentEnergy = maxEnergy;
     _turnsCompleted = 0;
     _isPlayerTurn = true;
@@ -124,7 +167,7 @@ class BattleProvider with ChangeNotifier {
     _enemyHasHealedOnce = false;
     _status = BattleStatus.inProgress;
     _calculatedScore = 0;
-    _updateEnemyIntent();
+    _lastBattleLog = '¡Combate iniciado contra ${_currentLevel.enemyName}!';
 
     _deck.clear();
     _hand.clear();
@@ -132,85 +175,266 @@ class BattleProvider with ChangeNotifier {
 
     for (int i = 0; i < boardSlotsCount; i++) {
       _playerBoard[i] = null;
+      _playerBoardHp[i] = 0;
       _enemyBoard[i] = null;
+      _enemyBoardHp[i] = 0;
     }
 
     if (customDeck != null && customDeck.isNotEmpty) {
       _deck.addAll(customDeck);
     } else {
-      // Mazo inicial estándar de 8 cartas
+      // Mazo inicial estándar de 8 cartas (objetos/efectos instantáneos para mantener fluido el tablero)
       _deck.addAll([
-        const CardModel(id: 'golpe_1', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
-        const CardModel(id: 'golpe_2', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
-        const CardModel(id: 'golpe_3', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),
-        const CardModel(id: 'escudo_1', name: 'Escudo', energyCost: 1, value: 5, type: CardType.defense, description: 'Añade 5 de escudo'),
-        const CardModel(id: 'escudo_2', name: 'Escudo', energyCost: 1, value: 5, type: CardType.defense, description: 'Añade 5 de escudo'),
-        const CardModel(id: 'escudo_3', name: 'Escudo', energyCost: 1, value: 5, type: CardType.defense, description: 'Añade 5 de escudo'),
-        const CardModel(id: 'pocion_1', name: 'Poción', energyCost: 2, value: 6, type: CardType.heal, description: 'Cura 6 puntos de vida'),
-        const CardModel(id: 'fuego_1', name: 'Fuego', energyCost: 2, value: 7, type: CardType.attack, description: 'Inflige 7 de daño de fuego'),
+        const CardModel(id: 'golpe_1', name: 'Golpe', energyCost: 1, value: 4, category: CardCategory.efecto, type: CardType.attack, description: 'Inflige 4 de daño'),
+        const CardModel(id: 'golpe_2', name: 'Golpe', energyCost: 1, value: 4, category: CardCategory.efecto, type: CardType.attack, description: 'Inflige 4 de daño'),
+        const CardModel(id: 'golpe_3', name: 'Golpe', energyCost: 1, value: 4, category: CardCategory.efecto, type: CardType.attack, description: 'Inflige 4 de daño'),
+        const CardModel(id: 'escudo_1', name: 'Escudo', energyCost: 1, value: 5, category: CardCategory.objeto, type: CardType.defense, description: 'Añade 5 de escudo'),
+        const CardModel(id: 'escudo_2', name: 'Escudo', energyCost: 1, value: 5, category: CardCategory.objeto, type: CardType.defense, description: 'Añade 5 de escudo'),
+        const CardModel(id: 'escudo_3', name: 'Escudo', energyCost: 1, value: 5, category: CardCategory.objeto, type: CardType.defense, description: 'Añade 5 de escudo'),
+        const CardModel(id: 'pocion_1', name: 'Poción', energyCost: 2, value: 6, category: CardCategory.objeto, type: CardType.heal, description: 'Cura 6 puntos de vida'),
+        const CardModel(id: 'fuego_1', name: 'Fuego', energyCost: 2, value: 7, category: CardCategory.efecto, type: CardType.attack, description: 'Inflige 7 de daño de fuego'),
       ]);
     }
 
-    // Configurar baraja temática para el enemigo según el nivel
+    // Baraja real con ilustraciones de assets/Cartas para la IA enemiga (escalada al nivel)
     _enemyDeck.addAll([
-      CardModel(id: 'e_atk1', name: 'Garra Sombría', energyCost: 1, value: _currentLevel.enemyDamage, type: CardType.attack, description: 'Ataque enemigo'),
-      CardModel(id: 'e_atk2', name: 'Embate Feroz', energyCost: 1, value: _currentLevel.enemyDamage, type: CardType.attack, description: 'Ataque enemigo'),
-      const CardModel(id: 'e_def1', name: 'Armadura Oscura', energyCost: 1, value: 4, type: CardType.defense, description: 'Escudo del enemigo'),
-      const CardModel(id: 'e_heal1', name: 'Regeneración', energyCost: 2, value: 4, type: CardType.heal, description: 'Cura 4 HP'),
-      CardModel(id: 'e_atk3', name: 'Golpe Brutal', energyCost: 2, value: _currentLevel.enemyDamage + 2, type: CardType.attack, description: 'Ataque fuerte'),
+      CardModel(
+        id: 'e_guardia',
+        name: 'Guardia Espectral',
+        energyCost: 1,
+        attack: 1,
+        health: 2,
+        value: _currentLevel.enemyDamage,
+        category: CardCategory.tropa,
+        type: CardType.attack,
+        affinity: 'Oscura',
+        ability: 'Tropa enemiga: golpea al entrar en juego.',
+        imageUrl: 'assets/Cartas/Guardia_Espectral.jpg',
+      ),
+      CardModel(
+        id: 'e_samurai',
+        name: 'Samurái Errante',
+        energyCost: 3,
+        attack: 2,
+        health: 4,
+        value: _currentLevel.enemyDamage,
+        category: CardCategory.tropa,
+        type: CardType.attack,
+        affinity: 'Sangre',
+        ability: 'Guerrero resistente en el carril enemigo.',
+        imageUrl: 'assets/Cartas/Samurai_errante.png',
+      ),
+      const CardModel(
+        id: 'e_muro',
+        name: 'Muro de Huesos',
+        energyCost: 1,
+        attack: 0,
+        health: 4,
+        value: 4,
+        category: CardCategory.estructura,
+        type: CardType.defense,
+        affinity: 'Oscura',
+        ability: 'Otorga +4 de escudo al jefe y bloquea el carril.',
+        imageUrl: 'assets/Cartas/Muro_de_Huesos.jpg',
+      ),
+      CardModel(
+        id: 'e_fuego',
+        name: 'Fuego Infernal',
+        energyCost: 2,
+        attack: 0,
+        health: 0,
+        value: _currentLevel.enemyDamage + 1,
+        category: CardCategory.efecto,
+        type: CardType.attack,
+        affinity: 'Fuego',
+        ability: 'Hechizo directo contra el jugador.',
+        imageUrl: 'assets/Cartas/Fuego_Infernal.jpg',
+      ),
     ]);
 
-    // Comienza el combate con el mazo barajado y mano cargada
+    // Comienza el combate con el mazo barajado, mano cargada y primera intención enemiga lista
     _shuffleDeck();
     _drawCardsUntilFull(); // Al iniciar roba 4 cartas a la mano
+    _plannedEnemyCard = _chooseNextEnemyCard();
+    _refreshEnemyIntentText();
     notifyListeners();
   }
 
   // ============================================================
-  // ACCIÓN DEL JUGADOR: COLOCAR / JUGAR CARTA EN UN ESPACIO DEL TABLERO
+  // REGLAS DE COLOCACIÓN Y HABILIDADES ESPECIALES
   // ============================================================
 
-  /// Permite arrastrar y jugar una carta en 1 de los 4 espacios del tablero del jugador (0 a 3)
-  bool playCardToSlot(CardModel card, int slotIndex) {
+  /// Indica si la carta permanece físicamente sobre el tablero (Tropa, Estructura o Campo)
+  /// o si es un consumible instantáneo (Objeto o Efecto).
+  bool isPermanentBoardCard(CardModel card) {
+    return card.category == CardCategory.tropa ||
+        card.category == CardCategory.estructura ||
+        card.category == CardCategory.campo;
+  }
+
+  /// Verifica si es válido soltar [card] sobre el espacio [slotIndex] del tablero jugador.
+  /// - Tropas/Estructuras/Campos requieren que la casilla esté vacía para no sobrescribir aliados.
+  /// - Objetos/Efectos pueden soltarse sobre cualquier casilla (incluso ocupadas).
+  bool canPlaceCardAtSlot(CardModel card, int slotIndex) {
     if (slotIndex < 0 || slotIndex >= boardSlotsCount) return false;
     if (isGameOver || !_isPlayerTurn || _isActionResolving) return false;
-    if (!_hand.contains(card)) return false;
     if (_currentEnergy < card.energyCost) return false;
+
+    if (isPermanentBoardCard(card)) {
+      return _playerBoard[slotIndex] == null;
+    }
+    return true;
+  }
+
+  /// Calcula el bono total de daño otorgado por cartas de Campo activas (ej. Catedral Carmesí: +2)
+  int _calculateBoardDamageBonus() {
+    int bonus = 0;
+    for (final card in _playerBoard) {
+      if (card == null) continue;
+      final lowerName = card.name.toLowerCase();
+      final lowerAbility = card.ability.toLowerCase();
+      if (card.id == 'catedral_carmesi' ||
+          lowerName.contains('catedral carmes') ||
+          (lowerAbility.contains('aumenta') && lowerAbility.contains('daño'))) {
+        bonus += card.value > 0 ? card.value : 2;
+      }
+    }
+    return bonus;
+  }
+
+  /// Calcula el bono de energía por turno otorgado por estructuras activas (ej. Catedral Sombría: +1)
+  int _calculateBoardEnergyBonus() {
+    int bonus = 0;
+    for (final card in _playerBoard) {
+      if (card == null) continue;
+      final lowerName = card.name.toLowerCase();
+      final lowerAbility = card.ability.toLowerCase();
+      if (card.id == 'catedral_sombria' ||
+          lowerName.contains('catedral sombr') ||
+          lowerAbility.contains('energía por turno')) {
+        bonus += 1;
+      }
+    }
+    return bonus;
+  }
+
+  /// Permite arrastrar y jugar una carta en 1 de los 4 espacios del tablero del jugador (0 a 3).
+  ///
+  /// Ejecuta:
+  /// 1. Validación de turno, presencia en mano, energía suficiente y disponibilidad de casilla.
+  /// 2. Deducción del costo de energía (⚡).
+  /// 3. Si es Tropa/Estructura/Campo, la posiciona con su HP en la casilla elegida.
+  /// 4. Resuelve habilidades especiales (Rey Espectral, Catedral Carmesí, Catedral Sombría, Veneno)
+  ///    y efectos base (Ataque, Defensa, Curación).
+  /// 5. Ciclado estilo Clash Royale hacia la cola del mazo y robo de la carta siguiente.
+  bool playCardToSlot(CardModel card, int slotIndex) {
+    if (!_hand.contains(card)) return false;
+    if (!canPlaceCardAtSlot(card, slotIndex)) return false;
 
     _isActionResolving = true;
 
     // Descontar costo de energía
     _currentEnergy -= card.energyCost;
 
-    // Colocar carta en el espacio del tablero del jugador
-    _playerBoard[slotIndex] = card;
+    // Bono de daño activo antes de evaluar la carta
+    final currentDmgBonus = damageBonus;
 
-    // Aplicar efecto de la carta
-    switch (card.type) {
-      case CardType.attack:
-        _enemyHp = max(0, _enemyHp - card.value);
-        break;
-      case CardType.defense:
-        _playerShield += card.value;
-        break;
-      case CardType.heal:
-        _playerHp = min(maxPlayerHp, _playerHp + card.value);
-        break;
-      case CardType.special:
-        break;
+    // Si es carta permanente en mesa, se posiciona en la casilla con su vida de tablero
+    if (isPermanentBoardCard(card)) {
+      _playerBoard[slotIndex] = card;
+      _playerBoardHp[slotIndex] = card.health > 0 ? card.health : 4;
+    }
+
+    // Identificar habilidades especiales por id, nombre o texto de habilidad
+    final lowerId = card.id.toLowerCase();
+    final lowerName = card.name.toLowerCase();
+    final lowerAbility = card.ability.toLowerCase();
+
+    if (lowerId == 'rey_espectral' ||
+        lowerName.contains('rey espectral') ||
+        (lowerAbility.contains('invoca') && lowerAbility.contains('espectro'))) {
+      // HABILIDAD: Invoca un Espectro Aliado (2 ATK / 2 HP) en otra casilla libre
+      final freeSlot = _playerBoard.indexWhere((slot) => slot == null);
+      if (freeSlot != -1) {
+        _playerBoard[freeSlot] = CardModel(
+          id: 'espectro_aliado_${_turnsCompleted}_$freeSlot',
+          name: 'Espectro Aliado',
+          energyCost: 1,
+          attack: 2,
+          health: 2,
+          value: 2,
+          category: CardCategory.tropa,
+          type: CardType.attack,
+          affinity: 'Oscura',
+          ability: 'Invocado por el Rey Espectral.',
+          imageUrl: 'assets/Cartas/Guardia_Espectral.jpg',
+        );
+        _playerBoardHp[freeSlot] = 2;
+        _lastBattleLog = '👑 Rey Espectral invocó un Espectro Aliado en el tablero';
+      } else {
+        // Si el tablero está lleno, golpea directo con su ataque
+        final dmg = max(1, card.attack) + currentDmgBonus;
+        _applyDamageToEnemyHero(dmg);
+        _lastBattleLog = '👑 Rey Espectral atacó directamente (-$dmg HP)';
+      }
+    } else if (lowerId == 'catedral_carmesi' ||
+        lowerName.contains('catedral carmes') ||
+        (lowerAbility.contains('aumenta') && lowerAbility.contains('daño'))) {
+      // HABILIDAD CAMPO: Aumenta en +2 el daño de ataques y efectos mientras siga en mesa
+      _lastBattleLog = '⛪ Catedral Carmesí activa: +$damageBonus de daño';
+    } else if (lowerId == 'catedral_sombria' ||
+        lowerName.contains('catedral sombr') ||
+        lowerAbility.contains('energía por turno')) {
+      // HABILIDAD ESTRUCTURA: Otorga +1 de energía por turno (y +1 inmediata al entrar)
+      _currentEnergy += 1;
+      _lastBattleLog = '🏰 Catedral Sombría: +1⚡ inmediata y +1⚡ cada turno';
+    } else if (lowerId == 'veneno_de_la_muerte' ||
+        lowerName.contains('veneno') ||
+        lowerAbility.contains('veneno')) {
+      // HABILIDAD VENENO: Daño inmediato + 2 turnos de veneno residual (2 de daño/turno)
+      final initialDmg = (card.value > 0 ? card.value : 2) + currentDmgBonus;
+      _applyDamageToEnemyHero(initialDmg);
+      _enemyPoisonTurns += 2;
+      _enemyPoisonDamage = 2;
+      _lastBattleLog = '☠️ Veneno de la Muerte: -$initialDmg HP y veneno (${_enemyPoisonTurns}t)';
+    } else {
+      // Efectos base de ataque, defensa o curación
+      switch (card.type) {
+        case CardType.attack:
+          final totalDamage = card.value + currentDmgBonus;
+          _applyDamageToEnemyHero(totalDamage);
+          _lastBattleLog = '⚔️ ${card.name} infligió $totalDamage de daño';
+          break;
+        case CardType.defense:
+          _playerShield += card.value;
+          _lastBattleLog = '🛡️ ${card.name} otorgó +${card.value} de escudo';
+          break;
+        case CardType.heal:
+          // La vida del jugador nunca excede el máximo permitido (30 HP)
+          _playerHp = min(maxPlayerHp, _playerHp + card.value);
+          _lastBattleLog = '💖 ${card.name} restauró +${card.value} HP';
+          break;
+        case CardType.special:
+          if (card.value > 0) {
+            final totalDamage = card.value + currentDmgBonus;
+            _applyDamageToEnemyHero(totalDamage);
+            _lastBattleLog = '✨ ${card.name} activado (-$totalDamage HP)';
+          }
+          break;
+      }
     }
 
     // CICLADO CLASH ROYALE:
     // Al jugar la carta, se remueve de la mano y se manda al final del mazo (cola).
     // Inmediatamente entra la siguiente carta disponible al slot libre de mano.
     _hand.remove(card);
-    _deck.add(card); // Pasa al final del ciclo
+    _deck.add(card); // Pasa al final del ciclo continuo
 
     if (_deck.isNotEmpty) {
       _hand.add(_deck.removeAt(0)); // Entra la siguiente carta de la cola
     }
 
-    _updateEnemyIntent();
+    _refreshEnemyIntentText();
     _checkBattleEnd();
 
     _isActionResolving = false;
@@ -218,77 +442,149 @@ class BattleProvider with ChangeNotifier {
     return true;
   }
 
-  /// Método compatible por si se toca directamente la carta (busca el primer espacio libre o el índice 0)
+  /// Método compatible por si se juega una carta sin arrastrar manualmente (ej. en pruebas).
+  /// Busca un espacio libre si es permanente, o usa la casilla 0 si es consumible.
   bool playCard(CardModel card) {
-    int targetSlot = _playerBoard.indexWhere((slot) => slot == null);
-    if (targetSlot == -1) targetSlot = 0;
+    int targetSlot = 0;
+    if (isPermanentBoardCard(card)) {
+      targetSlot = _playerBoard.indexWhere((slot) => slot == null);
+      if (targetSlot == -1) return false;
+    }
     return playCardToSlot(card, targetSlot);
   }
 
+  /// Aplica daño al jefe enemigo absorbiendo primero su escudo activo
+  void _applyDamageToEnemyHero(int damage) {
+    int remaining = max(0, damage);
+    if (_enemyShield > 0) {
+      final absorbed = min(_enemyShield, remaining);
+      _enemyShield -= absorbed;
+      remaining -= absorbed;
+    }
+    if (remaining > 0) {
+      _enemyHp = max(0, _enemyHp - remaining);
+    }
+  }
+
+  /// Aplica daño a una casilla del jugador: si hay tropa/estructura viva, absorbe primero el golpe.
+  /// El daño sobrante o de un carril vacío impacta en el escudo y luego en la vida del jugador.
+  void _applyDamageToPlayerLane(int slotIndex, int damage) {
+    int remaining = max(0, damage);
+
+    if (slotIndex >= 0 && slotIndex < boardSlotsCount && _playerBoard[slotIndex] != null) {
+      final unitHp = _playerBoardHp[slotIndex];
+      final absorbedByUnit = min(unitHp, remaining);
+      _playerBoardHp[slotIndex] -= absorbedByUnit;
+      remaining -= absorbedByUnit;
+
+      if (_playerBoardHp[slotIndex] <= 0) {
+        _playerBoard[slotIndex] = null;
+        _playerBoardHp[slotIndex] = 0;
+      }
+    }
+
+    if (remaining > 0 && _playerShield > 0) {
+      final absorbedByShield = min(_playerShield, remaining);
+      _playerShield -= absorbedByShield;
+      remaining -= absorbedByShield;
+    }
+
+    if (remaining > 0) {
+      _playerHp = max(0, _playerHp - remaining);
+    }
+  }
+
   // ============================================================
-  // TURNO DEL ENEMIGO (RF-09 / Sección 6 + JUEGO DE CARTAS EN SU TABLERO)
+  // TURNO DEL ENEMIGO (COMBATE POR CARRILES + IA CON CARTAS REALES)
   // ============================================================
 
+  /// Ejecuta el cierre de turno y la fase de combate:
+  /// 1. Tropas vivas del jugador atacan su carril correspondiente (unidad rival o jefe enemigo).
+  /// 2. Si el enemigo está envenenado, sufre daño residual de veneno.
+  /// 3. La IA juega su carta real planeada en una de sus 4 casillas y ejecuta su efecto.
+  /// 4. Las tropas enemigas previas en el tablero atacan sus carriles aliados.
   Future<void> endPlayerTurn() async {
     if (isGameOver || !_isPlayerTurn || _isActionResolving) return;
 
     _isActionResolving = true;
     _isPlayerTurn = false;
     _turnsCompleted++;
+
+    // FASE 1: Combate de las tropas aliadas en sus carriles (0 a 3)
+    final currentDmgBonus = damageBonus;
+    for (int i = 0; i < boardSlotsCount; i++) {
+      final unit = _playerBoard[i];
+      if (unit == null || unit.attack <= 0) continue;
+
+      final laneAttack = unit.attack + currentDmgBonus;
+      if (_enemyBoard[i] != null) {
+        _enemyBoardHp[i] -= laneAttack;
+        if (_enemyBoardHp[i] <= 0) {
+          _enemyBoard[i] = null;
+          _enemyBoardHp[i] = 0;
+        }
+      } else {
+        _applyDamageToEnemyHero(laneAttack);
+      }
+    }
+
+    // FASE 2: Resolución de veneno sobre el enemigo (ignora escudo)
+    if (_enemyPoisonTurns > 0 && _enemyHp > 0) {
+      _enemyHp = max(0, _enemyHp - _enemyPoisonDamage);
+      _enemyPoisonTurns--;
+    }
+
+    _checkBattleEnd();
     notifyListeners();
 
-    // Pausa visual para la animación/acción del rival (1 segundo)
-    await Future.delayed(const Duration(milliseconds: 1000));
+    if (isGameOver) {
+      _isActionResolving = false;
+      notifyListeners();
+      return;
+    }
 
-    // Regla de IA del enemigo (Sección 6):
-    // "Si su vida es 30% o menos, cura 4 puntos una sola vez por combate; en otro caso ataca con su daño configurado"
-    final enemyHpThreshold = (_currentLevel.enemyMaxHealth * 0.30).ceil();
+    // Pausa visual breve para observar el ataque aliado y turno de la IA
+    await Future.delayed(const Duration(milliseconds: 900));
 
-    CardModel enemyCard;
-    if (_enemyHp <= enemyHpThreshold && !_enemyHasHealedOnce) {
-      // Curación del enemigo (una sola vez)
-      enemyCard = const CardModel(
-        id: 'e_heal',
-        name: 'Regeneración',
-        energyCost: 2,
-        value: 4,
-        type: CardType.heal,
-        description: 'El enemigo cura 4 puntos de vida',
-      );
-      _enemyHp = min(_currentLevel.enemyMaxHealth, _enemyHp + 4);
+    // Al iniciar el turno de la IA se reinicia su escudo del turno anterior
+    _enemyShield = 0;
+
+    // FASE 3: La IA juega su carta real planeada (o Rosa Eterna si está <= 30% HP)
+    final enemyCard = _chooseNextEnemyCard(usePlannedIfValid: true);
+    int chosenSlot = _chooseBestEnemySlot(enemyCard);
+
+    if (enemyCard.type == CardType.heal) {
+      // Curación del enemigo (una sola vez bajo 30% HP)
+      _enemyHp = min(_currentLevel.enemyMaxHealth, _enemyHp + enemyCard.value);
       _enemyHasHealedOnce = true;
+      _lastBattleLog = '💖 ${_currentLevel.enemyName} jugó ${enemyCard.name} (+${enemyCard.value} HP)';
+    } else if (enemyCard.type == CardType.defense) {
+      // Estructura defensiva en el carril elegido + escudo al jefe
+      _enemyShield += enemyCard.value;
+      _enemyBoard[chosenSlot] = enemyCard;
+      _enemyBoardHp[chosenSlot] = enemyCard.health > 0 ? enemyCard.health : 4;
+      _lastBattleLog = '🛡️ ${_currentLevel.enemyName} levantó ${enemyCard.name} (+${enemyCard.value} escudo)';
     } else {
-      // Ataque del enemigo utilizando su carta de combate
-      enemyCard = CardModel(
-        id: 'e_atk_${DateTime.now().millisecondsSinceEpoch}',
-        name: '${_currentLevel.enemyName} - Golpe',
-        energyCost: 1,
-        value: _currentLevel.enemyDamage,
-        type: CardType.attack,
-        description: 'Ataque feroz del enemigo',
-      );
-
-      int remainingDamage = _currentLevel.enemyDamage;
-
-      // El escudo absorbe daño antes que la vida
-      if (_playerShield > 0) {
-        final absorbed = min(_playerShield, remainingDamage);
-        _playerShield -= absorbed;
-        remainingDamage -= absorbed;
+      // Carta ofensiva de la IA (Tropa o Efecto)
+      if (isPermanentBoardCard(enemyCard)) {
+        _enemyBoard[chosenSlot] = enemyCard;
+        _enemyBoardHp[chosenSlot] = enemyCard.health > 0 ? enemyCard.health : 2;
+        _applyDamageToPlayerLane(chosenSlot, enemyCard.value);
+      } else {
+        // Hechizo directo (ej. Fuego Infernal) impacta directo sobre escudo/vida del jugador
+        _applyDamageToPlayerLane(-1, enemyCard.value);
       }
-
-      // El remanente reduce la vida (nunca baja de cero)
-      if (remainingDamage > 0) {
-        _playerHp = max(0, _playerHp - remainingDamage);
-      }
+      _lastBattleLog = '⚔️ ${_currentLevel.enemyName} jugó ${enemyCard.name} (${enemyCard.value} daño)';
     }
 
-    // Colocar la carta del enemigo en uno de sus 4 espacios (primer espacio libre o rotación)
-    int enemySlot = _enemyBoard.indexWhere((slot) => slot == null);
-    if (enemySlot == -1) {
-      enemySlot = _turnsCompleted % boardSlotsCount;
+    // FASE 4: Tropas enemigas ya presentes en otros carriles atacan su carril correspondiente
+    for (int i = 0; i < boardSlotsCount; i++) {
+      if (i == chosenSlot && isPermanentBoardCard(enemyCard)) continue; // Recién jugada ya actuó al entrar
+      final eUnit = _enemyBoard[i];
+      if (eUnit != null && eUnit.attack > 0 && !isGameOver) {
+        _applyDamageToPlayerLane(i, eUnit.attack);
+      }
     }
-    _enemyBoard[enemySlot] = enemyCard;
 
     _checkBattleEnd();
 
@@ -300,16 +596,71 @@ class BattleProvider with ChangeNotifier {
     }
   }
 
+  /// Selecciona la mejor casilla en el tablero enemigo (prioriza bloquear tropas del jugador)
+  int _chooseBestEnemySlot(CardModel card) {
+    // Si es permanente, intenta colocarse frente a una tropa aliada en un carril libre
+    for (int i = 0; i < boardSlotsCount; i++) {
+      if (_enemyBoard[i] == null && _playerBoard[i] != null) {
+        return i;
+      }
+    }
+    // Si no, primer espacio vacío
+    final emptySlot = _enemyBoard.indexWhere((slot) => slot == null);
+    if (emptySlot != -1) return emptySlot;
+
+    // Si todos están llenos, rota según el turno
+    return _turnsCompleted % boardSlotsCount;
+  }
+
+  /// Determina la próxima carta del mazo real del enemigo
+  CardModel _chooseNextEnemyCard({bool usePlannedIfValid = false}) {
+    final enemyHpThreshold = (_currentLevel.enemyMaxHealth * 0.30).ceil();
+    if (_enemyHp <= enemyHpThreshold && !_enemyHasHealedOnce) {
+      return const CardModel(
+        id: 'e_rosa_eterna',
+        name: 'Rosa Eterna',
+        energyCost: 1,
+        value: 4,
+        category: CardCategory.objeto,
+        type: CardType.heal,
+        affinity: 'Magia natural',
+        ability: 'Restaura 4 puntos de vida al enemigo.',
+        imageUrl: 'assets/Cartas/Rosa_Eterna.png',
+      );
+    }
+
+    if (usePlannedIfValid && _plannedEnemyCard != null && _plannedEnemyCard!.type != CardType.heal) {
+      return _plannedEnemyCard!;
+    }
+
+    if (_enemyDeck.isNotEmpty) {
+      return _enemyDeck[_random.nextInt(_enemyDeck.length)];
+    }
+
+    return CardModel(
+      id: 'e_atk_fallback',
+      name: 'Embate Sombrío',
+      energyCost: 1,
+      attack: 1,
+      health: 2,
+      value: _currentLevel.enemyDamage,
+      category: CardCategory.tropa,
+      type: CardType.attack,
+      imageUrl: 'assets/Cartas/Guardia_Espectral.jpg',
+    );
+  }
+
   /// Al iniciar cada turno del jugador:
   /// - Su escudo vuelve a cero
-  /// - Su energía vuelve a 3
+  /// - Su energía se recarga al máximo efectivo (3 base + bonos de Catedral Sombría)
   /// - La mano mantiene sus 4 cartas activas en ciclo
   void _startPlayerTurn() {
     _isPlayerTurn = true;
     _playerShield = 0;
-    _currentEnergy = maxEnergy;
+    _currentEnergy = effectiveMaxEnergy;
     _drawCardsUntilFull();
-    _updateEnemyIntent();
+    _plannedEnemyCard = _chooseNextEnemyCard();
+    _refreshEnemyIntentText();
     _isActionResolving = false;
     notifyListeners();
   }
@@ -322,15 +673,20 @@ class BattleProvider with ChangeNotifier {
   }
 
   void _shuffleDeck() {
-    _deck.shuffle(Random());
+    _deck.shuffle(_random);
   }
 
-  void _updateEnemyIntent() {
-    final enemyHpThreshold = (_currentLevel.enemyMaxHealth * 0.30).ceil();
-    if (_enemyHp <= enemyHpThreshold && !_enemyHasHealedOnce) {
-      _enemyIntent = 'Curar (+4 HP)';
+  /// Actualiza el texto visible de la intención del enemigo con el nombre de su carta real
+  void _refreshEnemyIntentText() {
+    final next = _plannedEnemyCard ?? _chooseNextEnemyCard();
+    _plannedEnemyCard = next;
+
+    if (next.type == CardType.heal) {
+      _enemyIntent = '💖 ${next.name} (+${next.value} HP)';
+    } else if (next.type == CardType.defense) {
+      _enemyIntent = '🛡️ ${next.name} (+${next.value} Esc)';
     } else {
-      _enemyIntent = 'Atacar (${_currentLevel.enemyDamage} Daño)';
+      _enemyIntent = '⚔️ ${next.name} (${next.value} Daño)';
     }
   }
 

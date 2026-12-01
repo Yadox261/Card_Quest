@@ -4,7 +4,9 @@ import 'package:card_quest/services/card_service.dart';
 import 'package:card_quest/services/deck_service.dart';
 import 'package:card_quest/screens/card_3d_rotation_modal.dart';
 
-/// Pantalla para armar y personalizar el mazo de 10 cartas antes de entrar en combate
+/// Pantalla para armar y personalizar el mazo de 8 cartas antes de entrar en combate
+/// Implementa reglas estilo Clash Royale (8 cartas exactas) y manejo de zona segura
+/// contra la barra de navegación de Android para evitar solapamiento de botones.
 class DeckBuilderScreen extends StatefulWidget {
   final String userId;
 
@@ -28,6 +30,7 @@ class _DeckBuilderScreenState extends State<DeckBuilderScreen> {
     _loadData();
   }
 
+  /// Carga el mazo actual del jugador desde Firestore
   Future<void> _loadData() async {
     final deck = await _deckService.loadUserDeck(widget.userId);
     if (mounted) {
@@ -38,6 +41,7 @@ class _DeckBuilderScreenState extends State<DeckBuilderScreen> {
     }
   }
 
+  /// Agrega una carta de la colección al mazo si no excede el límite de 8 cartas
   void _addCardToDeck(CardModel card) {
     if (_currentDeck.length >= DeckService.maxDeckSize) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -53,12 +57,14 @@ class _DeckBuilderScreenState extends State<DeckBuilderScreen> {
     });
   }
 
+  /// Remueve una carta del mazo activo por su posición en la lista
   void _removeCardFromDeck(int index) {
     setState(() {
       _currentDeck.removeAt(index);
     });
   }
 
+  /// Guarda el mazo en Firestore verificando que tenga exactamente 8 cartas
   Future<void> _saveDeck() async {
     if (_currentDeck.length != DeckService.maxDeckSize) {
       ScaffoldMessenger.of(context).showSnackBar(

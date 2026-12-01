@@ -2,14 +2,16 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:card_quest/models/card_model.dart';
 import 'package:card_quest/services/card_service.dart';
 
-/// Servicio para gestionar el mazo personalizado de 8 cartas de cada usuario (estilo Clash Royale)
+/// Servicio para gestionar el mazo personalizado de 8 cartas de cada usuario (estilo Clash Royale).
+/// Permite almacenar y recuperar la configuración de cartas preferidas en Cloud Firestore.
 class DeckService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final CardService _cardService = CardService();
 
+  /// Tamaño reglamentario del mazo: exactamente 8 cartas
   static const int maxDeckSize = 8;
 
-  /// Guarda la lista de IDs de cartas que componen el mazo del jugador en users/{uid}/deck
+  /// Guarda la lista de IDs de cartas que componen el mazo del jugador en `users/{uid}`
   Future<void> saveUserDeck(String uid, List<CardModel> deck) async {
     final cardIds = deck.map((c) => c.id).toList();
     await _firestore.collection('users').doc(uid).set({
@@ -18,8 +20,8 @@ class DeckService {
     }, SetOptions(merge: true));
   }
 
-  /// Carga el mazo personalizado del usuario.
-  /// Si el usuario no ha configurado uno aún, crea el mazo predeterminado de 10 cartas.
+  /// Carga el mazo personalizado del usuario desde Firestore.
+  /// Si el usuario no ha configurado uno aún o falla la red, retorna el mazo predeterminado de 8 cartas.
   Future<List<CardModel>> loadUserDeck(String uid) async {
     try {
       final doc = await _firestore.collection('users').doc(uid).get();
@@ -41,10 +43,11 @@ class DeckService {
       }
     } catch (_) {}
 
-    // Mazo por defecto si no hay uno guardado
+    // Mazo por defecto equilibrado si no hay uno guardado
     return _buildDefaultDeck();
   }
 
+  /// Crea y retorna el mazo básico por defecto de 8 cartas
   List<CardModel> _buildDefaultDeck() {
     return [
       const CardModel(id: 'golpe_1', name: 'Golpe', energyCost: 1, value: 4, type: CardType.attack, description: 'Inflige 4 de daño'),

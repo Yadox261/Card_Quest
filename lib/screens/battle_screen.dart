@@ -29,6 +29,7 @@ class BattleScreen extends StatefulWidget {
 class _BattleScreenState extends State<BattleScreen> {
   final ProgressRankingService _rankingService = ProgressRankingService();
   final DeckService _deckService = DeckService();
+  List<CardModel>? _loadedCustomDeck;
   bool _hasSavedScore = false;
 
   @override
@@ -37,12 +38,13 @@ class _BattleScreenState extends State<BattleScreen> {
     _initBattle();
   }
 
-  Future<void> _initBattle() async {
-    final customDeck = await _deckService.loadUserDeck(widget.userId);
+  /// Carga el mazo personalizado de 8 cartas e inicia el nivel indicado
+  Future<void> _initBattle({int? overrideLevel}) async {
+    _loadedCustomDeck ??= await _deckService.loadUserDeck(widget.userId);
     if (!mounted) return;
     context.read<BattleProvider>().startBattle(
-      levelNumber: widget.levelNumber,
-      customDeck: customDeck,
+      levelNumber: overrideLevel ?? widget.levelNumber,
+      customDeck: _loadedCustomDeck,
     );
   }
 
@@ -82,7 +84,7 @@ class _BattleScreenState extends State<BattleScreen> {
             icon: const Icon(Icons.refresh, color: Colors.amber),
             onPressed: () {
               setState(() => _hasSavedScore = false);
-              _initBattle();
+              _initBattle(overrideLevel: battle.currentLevel.levelNumber);
             },
           ),
         ],
@@ -114,6 +116,7 @@ class _BattleScreenState extends State<BattleScreen> {
     );
   }
 
+  /// Panel superior del jefe enemigo: retrato Rive, barra de HP, escudo, veneno e intención de carta
   Widget _buildEnemyArena(BattleProvider battle) {
     final enemyMaxHp = battle.enemyMaxHp;
     final enemyHp = battle.enemyHp;
@@ -149,10 +152,14 @@ class _BattleScreenState extends State<BattleScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      battle.currentLevel.enemyName,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.white),
+                    Flexible(
+                      child: Text(
+                        battle.currentLevel.enemyName,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.white),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
+                    const SizedBox(width: 6),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(
@@ -161,7 +168,7 @@ class _BattleScreenState extends State<BattleScreen> {
                       ),
                       child: Text(
                         battle.enemyIntent,
-                        style: const TextStyle(color: Colors.redAccent, fontSize: 11, fontWeight: FontWeight.bold),
+                        style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold),
                       ),
                     ),
                   ],
@@ -174,10 +181,42 @@ class _BattleScreenState extends State<BattleScreen> {
                   minHeight: 8,
                   borderRadius: BorderRadius.circular(4),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  'HP: $enemyHp / $enemyMaxHp',
-                  style: const TextStyle(color: Colors.white60, fontSize: 11),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Text(
+                      'HP: $enemyHp / $enemyMaxHp',
+                      style: const TextStyle(color: Colors.white60, fontSize: 11),
+                    ),
+                    if (battle.enemyShield > 0) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: Colors.blueAccent.withOpacity(0.2),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '🛡️ +${battle.enemyShield}',
+                          style: const TextStyle(color: Colors.lightBlueAccent, fontSize: 10, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                    if (battle.enemyPoisonTurns > 0) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: Colors.green.withOpacity(0.25),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '☠️ ${battle.enemyPoisonDamage} dmg (${battle.enemyPoisonTurns}t)',
+                          style: const TextStyle(color: Colors.lightGreenAccent, fontSize: 10, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
@@ -187,23 +226,26 @@ class _BattleScreenState extends State<BattleScreen> {
     );
   }
 
-  /// Tablero con la textura assets/Tablero.jpg y los 4 espacios de cada bando
+  /// Tablero con la textura assets/Tablero.jpg y los 4 espacios de cada bando:
+  /// - Zona superior: 4 casillas enemigas donde la IA juega sus cartas reales.
+  /// - Zona inferior: 4 casillas aliadas con soporte para Drag & Drop (arrastrar y soltar cartas).
   Widget _buildBattleBoard(BattleProvider battle) {
     return Container(
       width: double.infinity,
       decoration: const BoxDecoration(
+        // Fondo con la textura original del tablero de juego
         image: DecorationImage(
           image: AssetImage('assets/Tablero.jpg'),
           fit: BoxFit.cover,
         ),
       ),
       child: Container(
-        color: Colors.black.withOpacity(0.40), // Tinte suave para contraste óptimo
+        color: Colors.black.withOpacity(0.42), // Tinte oscuro para resaltar los marcos y cartas
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            // FILA ENEMIGA (4 ESPACIOS)
+            // FILA ENEMIGA (4 ESPACIOS TÁCTICOS)
             Column(
               children: [
                 Row(
@@ -218,13 +260,16 @@ class _BattleScreenState extends State<BattleScreen> {
                   ],
                 ),
                 const SizedBox(height: 4),
+                // Renderizado de las 4 casillas del oponente con vida de cada unidad
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: List.generate(BattleProvider.boardSlotsCount, (index) {
                     final card = battle.enemyBoard[index];
+                    final unitHp = battle.enemyBoardHp[index];
                     return _buildBoardSlot(
                       slotIndex: index,
                       card: card,
+                      unitHp: unitHp,
                       isPlayerSide: false,
                       onCardDropped: null,
                     );
@@ -233,22 +278,26 @@ class _BattleScreenState extends State<BattleScreen> {
               ],
             ),
 
-            // LÍNEA DIVISORIA CENTRAL DEL TABLERO
+            // LÍNEA DIVISORIA CENTRAL CON ESTADO RECIENTE DEL COMBATE
             Row(
               children: [
                 const Expanded(child: Divider(color: Colors.white24, thickness: 1)),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                Flexible(
+                  flex: 4,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    margin: const EdgeInsets.symmetric(horizontal: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                     decoration: BoxDecoration(
-                      color: Colors.black54,
+                      color: Colors.black87,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.white24),
+                      border: Border.all(color: Colors.amber.withOpacity(0.4)),
                     ),
-                    child: const Text(
-                      '⚔️ ARRASTRA AQUÍ TUS CARTAS',
-                      style: TextStyle(color: Colors.amber, fontSize: 9, fontWeight: FontWeight.bold),
+                    child: Text(
+                      battle.lastBattleLog,
+                      style: const TextStyle(color: Colors.amber, fontSize: 9, fontWeight: FontWeight.bold),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
@@ -256,18 +305,22 @@ class _BattleScreenState extends State<BattleScreen> {
               ],
             ),
 
-            // FILA DEL JUGADOR (4 ESPACIOS DONDE ARRASTRAR)
+            // FILA DEL JUGADOR (4 ESPACIOS DONDE ARRASTRAR O COLOCAR CARTAS)
             Column(
               children: [
+                // Renderizado de las 4 casillas del jugador con soporte DragTarget
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: List.generate(BattleProvider.boardSlotsCount, (index) {
                     final card = battle.playerBoard[index];
+                    final unitHp = battle.playerBoardHp[index];
                     return _buildBoardSlot(
                       slotIndex: index,
                       card: card,
+                      unitHp: unitHp,
                       isPlayerSide: true,
                       onCardDropped: (droppedCard) {
+                        // Al soltar la carta en este espacio específico se juega
                         battle.playCardToSlot(droppedCard, index);
                       },
                     );
@@ -280,7 +333,7 @@ class _BattleScreenState extends State<BattleScreen> {
                     Icon(Icons.shield, color: Colors.cyanAccent, size: 12),
                     SizedBox(width: 4),
                     Text(
-                      'TU ZONA DE DEFENSA / ATAQUE',
+                      'TU ZONA DE DEFENSA / ATAQUE (Arrastra aquí)',
                       style: TextStyle(color: Colors.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
                     ),
                   ],
@@ -293,38 +346,43 @@ class _BattleScreenState extends State<BattleScreen> {
     );
   }
 
-  /// Espacio individual en el tablero (DragTarget si es del jugador)
+  /// Espacio individual en el tablero:
+  /// Si pertenece al jugador, funciona como DragTarget validando energía y si la casilla está disponible
   Widget _buildBoardSlot({
     required int slotIndex,
     required CardModel? card,
+    required int unitHp,
     required bool isPlayerSide,
     required void Function(CardModel)? onCardDropped,
   }) {
     final borderColor = isPlayerSide ? Colors.cyanAccent : Colors.redAccent;
 
+    // Si es del enemigo, es estático (solo lectura)
     if (!isPlayerSide || onCardDropped == null) {
-      return _renderSlotBox(card, borderColor, isHighlight: false);
+      return _renderSlotBox(card, unitHp, borderColor, isHighlight: false);
     }
 
+    // Si es del jugador, acepta cartas arrastradas verificando reglas de colocación en BattleProvider
     return DragTarget<CardModel>(
       onWillAcceptWithDetails: (details) {
-        final battle = context.read<BattleProvider>();
-        return battle.isPlayerTurn &&
-            !battle.isActionResolving &&
-            battle.currentEnergy >= details.data.energyCost &&
-            !battle.isGameOver;
+        return context.read<BattleProvider>().canPlaceCardAtSlot(details.data, slotIndex);
       },
       onAcceptWithDetails: (details) {
         onCardDropped(details.data);
       },
       builder: (context, candidateData, rejectedData) {
         final isHovered = candidateData.isNotEmpty;
-        return _renderSlotBox(card, isHovered ? Colors.amber : borderColor, isHighlight: isHovered);
+        final isRejected = rejectedData.isNotEmpty;
+        final effectiveColor = isHovered
+            ? Colors.amber
+            : (isRejected ? Colors.redAccent : borderColor);
+        return _renderSlotBox(card, unitHp, effectiveColor, isHighlight: isHovered);
       },
     );
   }
 
-  Widget _renderSlotBox(CardModel? card, Color borderColor, {required bool isHighlight}) {
+  /// Construye la vista de la casilla del tablero con sus bordes, imagen de la carta y vida/ataque actuales
+  Widget _renderSlotBox(CardModel? card, int unitHp, Color borderColor, {required bool isHighlight}) {
     return Container(
       width: 72,
       height: 94,
@@ -366,17 +424,29 @@ class _BattleScreenState extends State<BattleScreen> {
                                 ),
                               ),
                             )),
+                  // Indicador inferior con Ataque/Efecto y Vida restante en tablero
                   Positioned(
                     bottom: 0,
                     left: 0,
                     right: 0,
                     child: Container(
                       color: Colors.black87,
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(
-                        '${card.type == CardType.attack ? "⚔️" : (card.type == CardType.defense ? "🛡️" : "💖")} ${card.value}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            card.attack > 0
+                                ? '⚔️${card.attack}'
+                                : (card.type == CardType.defense ? '🛡️${card.value}' : '✨${card.value}'),
+                            style: const TextStyle(color: Colors.amber, fontSize: 9, fontWeight: FontWeight.bold),
+                          ),
+                          if (unitHp > 0)
+                            Text(
+                              '❤️$unitHp',
+                              style: const TextStyle(color: Colors.greenAccent, fontSize: 9, fontWeight: FontWeight.bold),
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -386,10 +456,12 @@ class _BattleScreenState extends State<BattleScreen> {
     );
   }
 
+  /// Barra inferior de estado del jugador: Vida actual, escudo, bonos activos y energía disponible
   Widget _buildPlayerStatusBar(BattleProvider battle) {
     final playerHp = battle.playerHp;
     final shield = battle.playerShield;
     final energy = battle.currentEnergy;
+    final dmgBonus = battle.damageBonus;
     final hpPercent = (playerHp / BattleProvider.maxPlayerHp).clamp(0.0, 1.0);
 
     return Container(
@@ -401,16 +473,16 @@ class _BattleScreenState extends State<BattleScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     const Icon(Icons.favorite, color: Colors.greenAccent, size: 16),
-                    const SizedBox(width: 4),
                     Text(
                       'Tú: $playerHp / ${BattleProvider.maxPlayerHp}',
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                     ),
-                    if (shield > 0) ...[
-                      const SizedBox(width: 8),
+                    if (shield > 0)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                         decoration: BoxDecoration(
@@ -419,7 +491,15 @@ class _BattleScreenState extends State<BattleScreen> {
                         ),
                         child: Text('🛡️ +$shield', style: const TextStyle(color: Colors.cyanAccent, fontSize: 11, fontWeight: FontWeight.bold)),
                       ),
-                    ],
+                    if (dmgBonus > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: Colors.deepOrangeAccent.withOpacity(0.25),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text('🔥 +$dmgBonus Daño', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -435,7 +515,7 @@ class _BattleScreenState extends State<BattleScreen> {
           ),
           const SizedBox(width: 14),
 
-          // Contador de Energía estilo Clash Royale
+          // Contador de Energía estilo Clash Royale (base + bonos de estructura)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
@@ -447,7 +527,7 @@ class _BattleScreenState extends State<BattleScreen> {
               children: [
                 const Icon(Icons.bolt, color: Colors.amber, size: 18),
                 Text(
-                  '$energy / ${BattleProvider.maxEnergy}',
+                  '$energy / ${battle.effectiveMaxEnergy}',
                   style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 15),
                 ),
               ],
@@ -493,7 +573,17 @@ class _BattleScreenState extends State<BattleScreen> {
                 final cardWidget = _CompactBattleCard(
                   card: card,
                   canPlay: canPlay,
-                  onPlay: () => battle.playCard(card),
+                  onPlay: () {
+                    // Al tocar en lugar de arrastrar, orienta al jugador a arrastrarla al tablero
+                    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('👆 Arrastra "${card.name}" a 1 de los 4 espacios del tablero.'),
+                        duration: const Duration(milliseconds: 1400),
+                        backgroundColor: const Color(0xFF241D3B),
+                      ),
+                    );
+                  },
                   onLongPress: () => Card3DRotationModal.show(context, card),
                 );
 
@@ -625,9 +715,9 @@ class _BattleScreenState extends State<BattleScreen> {
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: color, foregroundColor: Colors.black),
               onPressed: () {
-                final nextLevel = isWin ? ((battle.currentLevel.levelNumber % 5) + 1) : widget.levelNumber;
+                final nextLevel = isWin ? ((battle.currentLevel.levelNumber % 5) + 1) : battle.currentLevel.levelNumber;
                 setState(() => _hasSavedScore = false);
-                context.read<BattleProvider>().startBattle(levelNumber: nextLevel);
+                _initBattle(overrideLevel: nextLevel);
               },
               child: Text(isWin ? 'Siguiente Nivel' : 'Reintentar', style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
