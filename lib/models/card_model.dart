@@ -1,10 +1,11 @@
 /// Tipo de carta según info_cartas.txt
 enum CardCategory {
   tropa,      // Tropa
-  objeto,     // Objeto
+  objeto,     // Objeto (se equipa a tropas)
   estructura, // Estructura
   efecto,     // Efecto
   campo,      // Campo
+  hechizo,    // Hechizo / echizo instantáneo (no se equipa a tropas)
 }
 
 /// Tipo de efecto principal en combate

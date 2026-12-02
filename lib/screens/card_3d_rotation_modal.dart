@@ -89,6 +89,8 @@ class _Card3DRotationModalState extends State<Card3DRotationModal>
         return Colors.redAccent;
       case CardCategory.campo:
         return Colors.tealAccent;
+      case CardCategory.hechizo:
+        return Colors.pinkAccent;
     }
   }
 

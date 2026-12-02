@@ -75,8 +75,11 @@ class _CustomCardsScreenState extends State<CustomCardsScreen> {
             );
           }
 
+          final bottomInset = MediaQuery.of(context).padding.bottom;
+
           return GridView.builder(
-            padding: const EdgeInsets.all(16),
+            // Incluye padding inferior seguro para evitar que la barra de navegación tape las últimas cartas
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + bottomInset),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
               childAspectRatio: 0.60,
@@ -129,6 +132,8 @@ class _CardTile extends StatelessWidget {
         return Colors.redAccent;
       case CardCategory.campo:
         return Colors.tealAccent;
+      case CardCategory.hechizo:
+        return Colors.pinkAccent;
     }
   }
 

@@ -32,6 +32,9 @@ class _BattleScreenState extends State<BattleScreen> {
   List<CardModel>? _loadedCustomDeck;
   bool _hasSavedScore = false;
 
+  /// Índice de la tropa aliada seleccionada para atacar manualmente a un objetivo (0 a 3)
+  int? _selectedAttackerSlot;
+
   @override
   void initState() {
     super.initState();
@@ -68,6 +71,23 @@ class _BattleScreenState extends State<BattleScreen> {
 
     if (battle.isGameOver) {
       _handleBattleEnd(battle);
+    }
+
+    // Si una tropa o estructura aliada cayó en el turno rival, mostrar aviso breve al jugador
+    final fallenMsg = battle.lastUnitFallenMessage;
+    if (fallenMsg != null) {
+      battle.clearUnitFallenMessage();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(fallenMsg),
+            duration: const Duration(seconds: 2),
+            backgroundColor: Colors.redAccent.shade700,
+          ),
+        );
+      });
     }
 
     return Scaffold(
@@ -122,10 +142,22 @@ class _BattleScreenState extends State<BattleScreen> {
     final enemyHp = battle.enemyHp;
     final hpPercent = (enemyHp / max(1, enemyMaxHp)).clamp(0.0, 1.0);
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      color: const Color(0xFF130F21),
-      child: Row(
+    return GestureDetector(
+      onTap: _selectedAttackerSlot != null
+          ? () {
+              battle.attackEnemyHeroWithUnit(_selectedAttackerSlot!);
+              setState(() => _selectedAttackerSlot = null);
+            }
+          : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF130F21),
+          border: _selectedAttackerSlot != null
+              ? Border.all(color: Colors.redAccent, width: 1.5)
+              : null,
+        ),
+        child: Row(
         children: [
           Container(
             width: 65,
@@ -174,12 +206,18 @@ class _BattleScreenState extends State<BattleScreen> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                LinearProgressIndicator(
-                  value: hpPercent,
-                  backgroundColor: Colors.white12,
-                  color: Colors.redAccent,
-                  minHeight: 8,
-                  borderRadius: BorderRadius.circular(4),
+                TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: hpPercent, end: hpPercent),
+                  duration: const Duration(milliseconds: 350),
+                  builder: (context, animatedValue, _) {
+                    return LinearProgressIndicator(
+                      value: animatedValue,
+                      backgroundColor: Colors.white12,
+                      color: Colors.redAccent,
+                      minHeight: 8,
+                      borderRadius: BorderRadius.circular(4),
+                    );
+                  },
                 ),
                 const SizedBox(height: 4),
                 Row(
@@ -221,8 +259,44 @@ class _BattleScreenState extends State<BattleScreen> {
               ],
             ),
           ),
+          // Miniatura de la última carta lanzada por el enemigo (incluso hechizos/objetos)
+          if (battle.lastEnemyPlayedCard != null) ...[
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: () => Card3DRotationModal.show(context, battle.lastEnemyPlayedCard!),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'LANZÓ',
+                    style: TextStyle(color: Colors.amber, fontSize: 8, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 2),
+                  Container(
+                    width: 40,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.amber, width: 1.2),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(5),
+                      child: (battle.lastEnemyPlayedCard!.imageUrl != null &&
+                              battle.lastEnemyPlayedCard!.imageUrl!.startsWith('assets/'))
+                          ? Image.asset(battle.lastEnemyPlayedCard!.imageUrl!, fit: BoxFit.cover)
+                          : Container(
+                              color: const Color(0xFF231A3D),
+                              child: const Icon(Icons.style, color: Colors.amber, size: 18),
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
+    ),
     );
   }
 
@@ -270,7 +344,16 @@ class _BattleScreenState extends State<BattleScreen> {
                       slotIndex: index,
                       card: card,
                       unitHp: unitHp,
+                      equippedObject: null,
+                      isSelectedAttacker: false,
+                      isTargetableEnemy: _selectedAttackerSlot != null && card != null,
                       isPlayerSide: false,
+                      onTapSlot: (_selectedAttackerSlot != null && card != null)
+                          ? () {
+                              battle.attackEnemySlotWithUnit(_selectedAttackerSlot!, index);
+                              setState(() => _selectedAttackerSlot = null);
+                            }
+                          : null,
                       onCardDropped: null,
                     );
                   }),
@@ -278,26 +361,34 @@ class _BattleScreenState extends State<BattleScreen> {
               ],
             ),
 
-            // LÍNEA DIVISORIA CENTRAL CON ESTADO RECIENTE DEL COMBATE
+            // LÍNEA DIVISORIA CENTRAL CON ESTADO RECIENTE DEL COMBATE (ANIMADO)
             Row(
               children: [
                 const Expanded(child: Divider(color: Colors.white24, thickness: 1)),
                 Flexible(
                   flex: 4,
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.black87,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.amber.withOpacity(0.4)),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 280),
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: ScaleTransition(scale: Tween<double>(begin: 0.94, end: 1.0).animate(anim), child: child),
                     ),
-                    child: Text(
-                      battle.lastBattleLog,
-                      style: const TextStyle(color: Colors.amber, fontSize: 9, fontWeight: FontWeight.bold),
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    child: Container(
+                      key: ValueKey<String>(battle.lastBattleLog),
+                      margin: const EdgeInsets.symmetric(horizontal: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black87,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.amber.withOpacity(0.45)),
+                      ),
+                      child: Text(
+                        battle.lastBattleLog,
+                        style: const TextStyle(color: Colors.amber, fontSize: 9, fontWeight: FontWeight.bold),
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                 ),
@@ -308,17 +399,35 @@ class _BattleScreenState extends State<BattleScreen> {
             // FILA DEL JUGADOR (4 ESPACIOS DONDE ARRASTRAR O COLOCAR CARTAS)
             Column(
               children: [
-                // Renderizado de las 4 casillas del jugador con soporte DragTarget
+                // Renderizado de las 4 casillas del jugador con soporte DragTarget y selección de ataque
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: List.generate(BattleProvider.boardSlotsCount, (index) {
                     final card = battle.playerBoard[index];
                     final unitHp = battle.playerBoardHp[index];
+                    final equippedObj = battle.equippedObjects[index];
+                    final canAttack = card != null &&
+                        card.attack > 0 &&
+                        !battle.playerUnitAttacked[index] &&
+                        battle.isPlayerTurn &&
+                        !battle.isActionResolving &&
+                        !battle.isGameOver;
+
                     return _buildBoardSlot(
                       slotIndex: index,
                       card: card,
                       unitHp: unitHp,
+                      equippedObject: equippedObj,
+                      isSelectedAttacker: _selectedAttackerSlot == index,
+                      isTargetableEnemy: false,
                       isPlayerSide: true,
+                      onTapSlot: canAttack
+                          ? () {
+                              setState(() {
+                                _selectedAttackerSlot = (_selectedAttackerSlot == index) ? null : index;
+                              });
+                            }
+                          : null,
                       onCardDropped: (droppedCard) {
                         // Al soltar la carta en este espacio específico se juega
                         battle.playCardToSlot(droppedCard, index);
@@ -352,14 +461,29 @@ class _BattleScreenState extends State<BattleScreen> {
     required int slotIndex,
     required CardModel? card,
     required int unitHp,
+    required CardModel? equippedObject,
+    required bool isSelectedAttacker,
+    required bool isTargetableEnemy,
     required bool isPlayerSide,
+    required VoidCallback? onTapSlot,
     required void Function(CardModel)? onCardDropped,
   }) {
-    final borderColor = isPlayerSide ? Colors.cyanAccent : Colors.redAccent;
+    final borderColor = isSelectedAttacker
+        ? Colors.amber
+        : (isTargetableEnemy
+            ? Colors.orangeAccent
+            : (isPlayerSide ? Colors.cyanAccent : Colors.redAccent));
 
-    // Si es del enemigo, es estático (solo lectura)
+    // Si es del enemigo, permite ser seleccionado como objetivo de ataque
     if (!isPlayerSide || onCardDropped == null) {
-      return _renderSlotBox(card, unitHp, borderColor, isHighlight: false);
+      return _renderSlotBox(
+        card,
+        unitHp,
+        borderColor,
+        equippedObject: equippedObject,
+        isHighlight: isTargetableEnemy,
+        onTapSlot: onTapSlot,
+      );
     }
 
     // Si es del jugador, acepta cartas arrastradas verificando reglas de colocación en BattleProvider
@@ -376,14 +500,29 @@ class _BattleScreenState extends State<BattleScreen> {
         final effectiveColor = isHovered
             ? Colors.amber
             : (isRejected ? Colors.redAccent : borderColor);
-        return _renderSlotBox(card, unitHp, effectiveColor, isHighlight: isHovered);
+        return _renderSlotBox(
+          card,
+          unitHp,
+          effectiveColor,
+          equippedObject: equippedObject,
+          isHighlight: isHovered || isSelectedAttacker,
+          onTapSlot: onTapSlot,
+        );
       },
     );
   }
 
-  /// Construye la vista de la casilla del tablero con sus bordes, imagen de la carta y vida/ataque actuales
-  Widget _renderSlotBox(CardModel? card, int unitHp, Color borderColor, {required bool isHighlight}) {
-    return Container(
+  /// Construye la vista de la casilla del tablero con sus bordes, imagen de la carta,
+  /// objeto equipado (si existe), vida/ataque actuales e inspección 3D al mantener presionada.
+  Widget _renderSlotBox(
+    CardModel? card,
+    int unitHp,
+    Color borderColor, {
+    CardModel? equippedObject,
+    required bool isHighlight,
+    VoidCallback? onTapSlot,
+  }) {
+    final slotBox = Container(
       width: 72,
       height: 94,
       decoration: BoxDecoration(
@@ -424,6 +563,23 @@ class _BattleScreenState extends State<BattleScreen> {
                                 ),
                               ),
                             )),
+                  if (equippedObject != null)
+                    Positioned(
+                      top: 2,
+                      right: 2,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: Colors.purple.shade700.withOpacity(0.9),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: Colors.amber, width: 0.7),
+                        ),
+                        child: Text(
+                          '🌸 ${equippedObject.name.split(' ').first}',
+                          style: const TextStyle(color: Colors.white, fontSize: 7, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
                   // Indicador inferior con Ataque/Efecto y Vida restante en tablero
                   Positioned(
                     bottom: 0,
@@ -453,6 +609,15 @@ class _BattleScreenState extends State<BattleScreen> {
                 ],
               ),
             ),
+    );
+
+    if (card == null) return slotBox;
+
+    // Tocar selecciona atacante/objetivo cuando corresponde; mantener presionada abre vista 3D
+    return GestureDetector(
+      onTap: onTapSlot ?? () => Card3DRotationModal.show(context, card),
+      onLongPress: () => Card3DRotationModal.show(context, card),
+      child: slotBox,
     );
   }
 

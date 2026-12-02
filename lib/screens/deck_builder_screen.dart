@@ -42,11 +42,27 @@ class _DeckBuilderScreenState extends State<DeckBuilderScreen> {
   }
 
   /// Agrega una carta de la colección al mazo si no excede el límite de 8 cartas
+  /// y si no existe ya una carta con el mismo nombre en el mazo.
   void _addCardToDeck(CardModel card) {
+    final alreadyInDeck = _currentDeck.any(
+      (c) => c.name.trim().toLowerCase() == card.name.trim().toLowerCase(),
+    );
+    if (alreadyInDeck) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('⚠️ "${card.name}" ya está en tu mazo. Deben ser 8 cartas diferentes.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
     if (_currentDeck.length >= DeckService.maxDeckSize) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('⚠️ Tu mazo ya tiene el máximo permitido de 8 cartas (Clash Royale).'),
+          content: Text('⚠️ Tu mazo ya tiene el máximo permitido de 8 cartas.'),
           backgroundColor: Colors.orange,
         ),
       );
@@ -203,8 +219,12 @@ class _DeckBuilderScreenState extends State<DeckBuilderScreen> {
                         itemCount: availableCards.length,
                         itemBuilder: (context, index) {
                           final card = availableCards[index];
+                          final isAlreadyInDeck = _currentDeck.any(
+                            (c) => c.name.trim().toLowerCase() == card.name.trim().toLowerCase(),
+                          );
                           return _CollectionCardTile(
                             card: card,
+                            isAlreadyInDeck: isAlreadyInDeck,
                             onAdd: () => _addCardToDeck(card),
                             onTap: () => Card3DRotationModal.show(context, card),
                           );
@@ -291,11 +311,13 @@ class _DeckSlotItem extends StatelessWidget {
 
 class _CollectionCardTile extends StatelessWidget {
   final CardModel card;
+  final bool isAlreadyInDeck;
   final VoidCallback onAdd;
   final VoidCallback onTap;
 
   const _CollectionCardTile({
     required this.card,
+    required this.isAlreadyInDeck,
     required this.onAdd,
     required this.onTap,
   });
@@ -355,13 +377,24 @@ class _CollectionCardTile extends StatelessWidget {
                     height: 26,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFD210EB),
+                        backgroundColor: isAlreadyInDeck ? Colors.white12 : const Color(0xFFD210EB),
                         padding: EdgeInsets.zero,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                       ),
-                      onPressed: onAdd,
-                      icon: const Icon(Icons.add, size: 14, color: Colors.white),
-                      label: const Text('AGREGAR', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                      onPressed: isAlreadyInDeck ? null : onAdd,
+                      icon: Icon(
+                        isAlreadyInDeck ? Icons.check : Icons.add,
+                        size: 14,
+                        color: isAlreadyInDeck ? Colors.white54 : Colors.white,
+                      ),
+                      label: Text(
+                        isAlreadyInDeck ? 'EN EL MAZO' : 'AGREGAR',
+                        style: TextStyle(
+                          color: isAlreadyInDeck ? Colors.white54 : Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
                   ),
                 ],

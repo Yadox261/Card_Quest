@@ -61,7 +61,17 @@ Catedral Sombría — Estructura
 - Habilidad: Al entrar en juego, otorga +1 de energía por turno.
 - Afinidad: Oscuridad / Sangre.
 
-Veneno de la Muerte — Objeto
+Veneno de la Muerte — hechizo
 - Coste: 1 de energía.
-- Efecto: Inflige 2 puntos de daño de veneno a un enemigo.
+- Efecto: Inflige 2 puntos de daño de veneno al jugador enemigo durante 2 turnos.
+- Afinidad: Oscuridad.
+
+Poción de Curacion — hechizo
+- Coste: 1 de energía.
+- Efecto: Restaura 3 puntos de vida al jugador.
+- Afinidad: Luz.
+
+Bosque Lunar — campo
+- Coste: 2 de energía.
+- Habilidad: Todas las cartas de tipo Maga ganan +1 de poder.
 - Afinidad: Oscuridad.

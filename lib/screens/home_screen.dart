@@ -544,7 +544,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       // Tarjeta 2: CONSTRUCTOR DE MAZO (Editar mi mazo de batalla)
                       _buildGameModeCard(
                         title: 'Editar Mi Mazo',
-                        subtitle: 'Elige tus 10 cartas favoritas de la colección para luchar',
+                        subtitle: 'Elige tus 8 cartas favoritas de la colección para luchar',
                         icon: Icons.view_carousel,
                         badgeText: 'ESTRATEGIA',
                         gradientColors: [const Color(0xFF19382E), const Color(0xFF286B54)],

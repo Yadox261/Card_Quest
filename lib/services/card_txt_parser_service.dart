@@ -146,6 +146,7 @@ class CardTxtParserService {
   static CardCategory _resolveCategory(String? catStr) {
     if (catStr == null) return CardCategory.tropa;
     final lower = catStr.toLowerCase();
+    if (lower.contains('echizo') || lower.contains('hechizo')) return CardCategory.hechizo;
     if (lower.contains('objeto')) return CardCategory.objeto;
     if (lower.contains('estructura')) return CardCategory.estructura;
     if (lower.contains('efecto')) return CardCategory.efecto;
@@ -161,7 +162,10 @@ class CardTxtParserService {
     if (lower.contains('escudo') || lower.contains('defensa')) {
       return CardType.defense;
     }
-    if (category == CardCategory.campo || lower.contains('invoca') || lower.contains('energía')) {
+    if (category == CardCategory.campo ||
+        lower.contains('invoca') ||
+        lower.contains('energía') ||
+        lower.contains('tipo maga')) {
       return CardType.special;
     }
     return CardType.attack;

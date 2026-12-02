@@ -38,6 +38,9 @@ class BattleProvider with ChangeNotifier {
   int _enemyPoisonTurns = 0;
   int _enemyPoisonDamage = 0;
 
+  /// Bono acumulado por hechizos de Bosque Lunar jugados durante la batalla
+  int _bosqueLunarSpellBonus = 0;
+
   /// Getters de lectura
   int get playerHp => _playerHp;
   int get enemyHp => _enemyHp;
@@ -63,6 +66,9 @@ class BattleProvider with ChangeNotifier {
   /// Bono pasivo de daño otorgado por cartas de Campo activas (ej. Catedral Carmesí: +2)
   int get damageBonus => _calculateBoardDamageBonus();
 
+  /// Bono de poder otorgado por Bosque Lunar (+1 a cartas de tipo Maga / Magia)
+  int get magaPowerBonus => _calculateBosqueLunarBonus();
+
   /// Contador de turnos completados (usado en la fórmula de puntaje)
   int _turnsCompleted = 0;
   int get turnsCompleted => _turnsCompleted;
@@ -86,9 +92,21 @@ class BattleProvider with ChangeNotifier {
   CardModel? _plannedEnemyCard;
   CardModel? get plannedEnemyCard => _plannedEnemyCard;
 
+  /// Última carta jugada por el enemigo para mostrarla visualmente en pantalla
+  CardModel? _lastEnemyPlayedCard;
+  CardModel? get lastEnemyPlayedCard => _lastEnemyPlayedCard;
+
   /// Resumen breve del último evento ocurrido en combate para feedback visual
   String _lastBattleLog = 'Arrastra tus cartas a cualquiera de tus 4 espacios';
   String get lastBattleLog => _lastBattleLog;
+
+  /// Mensaje temporal cuando una tropa o estructura del jugador es destruida en el tablero
+  String? _lastUnitFallenMessage;
+  String? get lastUnitFallenMessage => _lastUnitFallenMessage;
+
+  void clearUnitFallenMessage() {
+    _lastUnitFallenMessage = null;
+  }
 
   // ============================================================
   // 3. MAZO, CICLADO Y TABLERO (4 espacios para Jugador y 4 para Enemigo)
@@ -110,6 +128,12 @@ class BattleProvider with ChangeNotifier {
   final List<CardModel?> _playerBoard = List.filled(boardSlotsCount, null);
   final List<int> _playerBoardHp = List.filled(boardSlotsCount, 0);
 
+  /// Objetos equipados a cada tropa aliada (ej. Rosa Eterna); se destruyen si la tropa cae
+  final List<CardModel?> _equippedObjects = List.filled(boardSlotsCount, null);
+
+  /// Controla qué tropas aliadas ya atacaron manualmente en el turno actual
+  final List<bool> _playerUnitAttacked = List.filled(boardSlotsCount, false);
+
   /// Tablero del enemigo: almacena las cartas jugadas por la IA en sus 4 casillas y su vida restante
   final List<CardModel?> _enemyBoard = List.filled(boardSlotsCount, null);
   final List<int> _enemyBoardHp = List.filled(boardSlotsCount, 0);
@@ -118,6 +142,8 @@ class BattleProvider with ChangeNotifier {
   List<CardModel> get deck => List.unmodifiable(_deck);
   List<CardModel?> get playerBoard => List.unmodifiable(_playerBoard);
   List<int> get playerBoardHp => List.unmodifiable(_playerBoardHp);
+  List<CardModel?> get equippedObjects => List.unmodifiable(_equippedObjects);
+  List<bool> get playerUnitAttacked => List.unmodifiable(_playerUnitAttacked);
   List<CardModel?> get enemyBoard => List.unmodifiable(_enemyBoard);
   List<int> get enemyBoardHp => List.unmodifiable(_enemyBoardHp);
   List<CardModel> get discardPile => const []; // En Clash Royale no hay descarte estático, cicla a la cola
@@ -160,6 +186,7 @@ class BattleProvider with ChangeNotifier {
     _enemyShield = 0;
     _enemyPoisonTurns = 0;
     _enemyPoisonDamage = 0;
+    _bosqueLunarSpellBonus = 0;
     _currentEnergy = maxEnergy;
     _turnsCompleted = 0;
     _isPlayerTurn = true;
@@ -167,6 +194,7 @@ class BattleProvider with ChangeNotifier {
     _enemyHasHealedOnce = false;
     _status = BattleStatus.inProgress;
     _calculatedScore = 0;
+    _lastEnemyPlayedCard = null;
     _lastBattleLog = '¡Combate iniciado contra ${_currentLevel.enemyName}!';
 
     _deck.clear();
@@ -176,6 +204,8 @@ class BattleProvider with ChangeNotifier {
     for (int i = 0; i < boardSlotsCount; i++) {
       _playerBoard[i] = null;
       _playerBoardHp[i] = 0;
+      _equippedObjects[i] = null;
+      _playerUnitAttacked[i] = false;
       _enemyBoard[i] = null;
       _enemyBoardHp[i] = 0;
     }
@@ -302,6 +332,41 @@ class BattleProvider with ChangeNotifier {
     return bonus;
   }
 
+  /// Calcula el bono de poder de Bosque Lunar (+1 a cartas tipo Maga / Magia),
+  /// ya sea por hechizo jugado o por carta activa en el tablero.
+  int _calculateBosqueLunarBonus() {
+    int bonus = _bosqueLunarSpellBonus;
+    for (final card in _playerBoard) {
+      if (card == null) continue;
+      final lowerName = card.name.toLowerCase();
+      final lowerAbility = card.ability.toLowerCase();
+      if (card.id == 'bosque_lunar' ||
+          lowerName.contains('bosque lunar') ||
+          lowerAbility.contains('tipo maga')) {
+        bonus += 1;
+      }
+    }
+    return bonus;
+  }
+
+  /// Determina si una carta recibe el bono de Bosque Lunar (tipo Maga, Magia o Luz/Oscuridad)
+  int _getMagaBonusForCard(CardModel card) {
+    final lunarBonus = _calculateBosqueLunarBonus();
+    if (lunarBonus == 0) return 0;
+
+    final lowerName = card.name.toLowerCase();
+    final lowerAbility = card.ability.toLowerCase();
+    final lowerAffinity = card.affinity.toLowerCase();
+    if (lowerName.contains('maga') ||
+        lowerAbility.contains('maga') ||
+        lowerAffinity.contains('magia') ||
+        lowerAffinity.contains('luz') ||
+        lowerAffinity.contains('oscur')) {
+      return lunarBonus;
+    }
+    return 0;
+  }
+
   /// Calcula el bono de energía por turno otorgado por estructuras activas (ej. Catedral Sombría: +1)
   int _calculateBoardEnergyBonus() {
     int bonus = 0;
@@ -343,6 +408,13 @@ class BattleProvider with ChangeNotifier {
     if (isPermanentBoardCard(card)) {
       _playerBoard[slotIndex] = card;
       _playerBoardHp[slotIndex] = card.health > 0 ? card.health : 4;
+      _playerUnitAttacked[slotIndex] = false;
+    } else if (card.category == CardCategory.objeto &&
+        _playerBoard[slotIndex] != null &&
+        _playerBoard[slotIndex]!.category == CardCategory.tropa) {
+      // Los objetos (como Rosa Eterna) se equipan a la tropa aliada en esa casilla
+      // y permanecen en campo mientras esa tropa siga viva.
+      _equippedObjects[slotIndex] = card;
     }
 
     // Identificar habilidades especiales por id, nombre o texto de habilidad
@@ -382,6 +454,14 @@ class BattleProvider with ChangeNotifier {
         (lowerAbility.contains('aumenta') && lowerAbility.contains('daño'))) {
       // HABILIDAD CAMPO: Aumenta en +2 el daño de ataques y efectos mientras siga en mesa
       _lastBattleLog = '⛪ Catedral Carmesí activa: +$damageBonus de daño';
+    } else if (lowerId == 'bosque_lunar' ||
+        lowerName.contains('bosque lunar') ||
+        lowerAbility.contains('tipo maga')) {
+      // HABILIDAD HECHIZO/CAMPO: Todas las cartas de tipo Maga/Magia ganan +1 de poder
+      if (!isPermanentBoardCard(card)) {
+        _bosqueLunarSpellBonus += 1;
+      }
+      _lastBattleLog = '🌙 Bosque Lunar activo: +$magaPowerBonus poder a cartas Maga/Magia';
     } else if (lowerId == 'catedral_sombria' ||
         lowerName.contains('catedral sombr') ||
         lowerAbility.contains('energía por turno')) {
@@ -398,21 +478,24 @@ class BattleProvider with ChangeNotifier {
       _enemyPoisonDamage = 2;
       _lastBattleLog = '☠️ Veneno de la Muerte: -$initialDmg HP y veneno (${_enemyPoisonTurns}t)';
     } else {
-      // Efectos base de ataque, defensa o curación
+      // Efectos base de ataque, defensa o curación (incluyendo bono de Bosque Lunar si aplica)
+      final magaBonus = _getMagaBonusForCard(card);
       switch (card.type) {
         case CardType.attack:
-          final totalDamage = card.value + currentDmgBonus;
+          final totalDamage = card.value + currentDmgBonus + magaBonus;
           _applyDamageToEnemyHero(totalDamage);
           _lastBattleLog = '⚔️ ${card.name} infligió $totalDamage de daño';
           break;
         case CardType.defense:
-          _playerShield += card.value;
-          _lastBattleLog = '🛡️ ${card.name} otorgó +${card.value} de escudo';
+          final totalShield = card.value + magaBonus;
+          _playerShield += totalShield;
+          _lastBattleLog = '🛡️ ${card.name} otorgó +$totalShield de escudo';
           break;
         case CardType.heal:
           // La vida del jugador nunca excede el máximo permitido (30 HP)
-          _playerHp = min(maxPlayerHp, _playerHp + card.value);
-          _lastBattleLog = '💖 ${card.name} restauró +${card.value} HP';
+          final totalHeal = card.value + magaBonus;
+          _playerHp = min(maxPlayerHp, _playerHp + totalHeal);
+          _lastBattleLog = '💖 ${card.name} restauró +$totalHeal HP';
           break;
         case CardType.special:
           if (card.value > 0) {
@@ -468,10 +551,13 @@ class BattleProvider with ChangeNotifier {
 
   /// Aplica daño a una casilla del jugador: si hay tropa/estructura viva, absorbe primero el golpe.
   /// El daño sobrante o de un carril vacío impacta en el escudo y luego en la vida del jugador.
-  void _applyDamageToPlayerLane(int slotIndex, int damage) {
+  void _applyDamageToPlayerLane(int slotIndex, int damage, {String? attackerName}) {
     int remaining = max(0, damage);
+    int shieldAbsorbed = 0;
+    int hpLost = 0;
 
     if (slotIndex >= 0 && slotIndex < boardSlotsCount && _playerBoard[slotIndex] != null) {
+      final defenderCard = _playerBoard[slotIndex]!;
       final unitHp = _playerBoardHp[slotIndex];
       final absorbedByUnit = min(unitHp, remaining);
       _playerBoardHp[slotIndex] -= absorbedByUnit;
@@ -480,18 +566,79 @@ class BattleProvider with ChangeNotifier {
       if (_playerBoardHp[slotIndex] <= 0) {
         _playerBoard[slotIndex] = null;
         _playerBoardHp[slotIndex] = 0;
+        _equippedObjects[slotIndex] = null; // El objeto equipado cae junto con su tropa
+        _playerUnitAttacked[slotIndex] = false;
+
+        final killer = attackerName ?? _currentLevel.enemyName;
+        _lastUnitFallenMessage = '💀 Tu ${defenderCard.name} fue destruido por $killer';
+        _lastBattleLog = _lastUnitFallenMessage!;
       }
     }
 
     if (remaining > 0 && _playerShield > 0) {
-      final absorbedByShield = min(_playerShield, remaining);
-      _playerShield -= absorbedByShield;
-      remaining -= absorbedByShield;
+      shieldAbsorbed = min(_playerShield, remaining);
+      _playerShield -= shieldAbsorbed;
+      remaining -= shieldAbsorbed;
     }
 
     if (remaining > 0) {
+      hpLost = min(_playerHp, remaining);
       _playerHp = max(0, _playerHp - remaining);
     }
+
+    if (_lastUnitFallenMessage == null && attackerName != null) {
+      if (hpLost > 0) {
+        _lastBattleLog = '⚔️ $attackerName te infligió -$hpLost HP';
+      } else if (shieldAbsorbed > 0) {
+        _lastBattleLog = '🛡️ Tu escudo absorbió $shieldAbsorbed de daño de $attackerName';
+      }
+    }
+  }
+
+  /// Permite que una tropa aliada en [attackerSlot] ataque manualmente a una carta enemiga en [targetSlot].
+  bool attackEnemySlotWithUnit(int attackerSlot, int targetSlot) {
+    if (isGameOver || !_isPlayerTurn || _isActionResolving) return false;
+    if (attackerSlot < 0 || attackerSlot >= boardSlotsCount) return false;
+    if (targetSlot < 0 || targetSlot >= boardSlotsCount) return false;
+
+    final attacker = _playerBoard[attackerSlot];
+    final target = _enemyBoard[targetSlot];
+    if (attacker == null || attacker.attack <= 0 || _playerUnitAttacked[attackerSlot]) return false;
+    if (target == null) return false;
+
+    final totalDamage = attacker.attack + damageBonus;
+    _playerUnitAttacked[attackerSlot] = true;
+    _enemyBoardHp[targetSlot] -= totalDamage;
+
+    if (_enemyBoardHp[targetSlot] <= 0) {
+      _enemyBoard[targetSlot] = null;
+      _enemyBoardHp[targetSlot] = 0;
+      _lastBattleLog = '⚔️ ${attacker.name} destruyó a ${target.name} (-$totalDamage)';
+    } else {
+      _lastBattleLog = '⚔️ ${attacker.name} golpeó a ${target.name} (-$totalDamage HP)';
+    }
+
+    _checkBattleEnd();
+    notifyListeners();
+    return true;
+  }
+
+  /// Permite que una tropa aliada en [attackerSlot] ataque directamente al jefe enemigo.
+  bool attackEnemyHeroWithUnit(int attackerSlot) {
+    if (isGameOver || !_isPlayerTurn || _isActionResolving) return false;
+    if (attackerSlot < 0 || attackerSlot >= boardSlotsCount) return false;
+
+    final attacker = _playerBoard[attackerSlot];
+    if (attacker == null || attacker.attack <= 0 || _playerUnitAttacked[attackerSlot]) return false;
+
+    final totalDamage = attacker.attack + damageBonus;
+    _playerUnitAttacked[attackerSlot] = true;
+    _applyDamageToEnemyHero(totalDamage);
+    _lastBattleLog = '⚔️ ${attacker.name} atacó al jefe (-$totalDamage HP)';
+
+    _checkBattleEnd();
+    notifyListeners();
+    return true;
   }
 
   // ============================================================
@@ -510,11 +657,11 @@ class BattleProvider with ChangeNotifier {
     _isPlayerTurn = false;
     _turnsCompleted++;
 
-    // FASE 1: Combate de las tropas aliadas en sus carriles (0 a 3)
+    // FASE 1: Combate automático de tropas aliadas que no atacaron manualmente este turno
     final currentDmgBonus = damageBonus;
     for (int i = 0; i < boardSlotsCount; i++) {
       final unit = _playerBoard[i];
-      if (unit == null || unit.attack <= 0) continue;
+      if (unit == null || unit.attack <= 0 || _playerUnitAttacked[i]) continue;
 
       final laneAttack = unit.attack + currentDmgBonus;
       if (_enemyBoard[i] != null) {
@@ -551,10 +698,13 @@ class BattleProvider with ChangeNotifier {
 
     // FASE 3: La IA juega su carta real planeada (o Rosa Eterna si está <= 30% HP)
     final enemyCard = _chooseNextEnemyCard(usePlannedIfValid: true);
+    _lastEnemyPlayedCard = enemyCard;
     int chosenSlot = _chooseBestEnemySlot(enemyCard);
 
     if (enemyCard.type == CardType.heal) {
-      // Curación del enemigo (una sola vez bajo 30% HP)
+      // Curación del enemigo (una sola vez bajo 30% HP) y se muestra en su casilla
+      _enemyBoard[chosenSlot] = enemyCard;
+      _enemyBoardHp[chosenSlot] = 0;
       _enemyHp = min(_currentLevel.enemyMaxHealth, _enemyHp + enemyCard.value);
       _enemyHasHealedOnce = true;
       _lastBattleLog = '💖 ${_currentLevel.enemyName} jugó ${enemyCard.name} (+${enemyCard.value} HP)';
@@ -565,16 +715,16 @@ class BattleProvider with ChangeNotifier {
       _enemyBoardHp[chosenSlot] = enemyCard.health > 0 ? enemyCard.health : 4;
       _lastBattleLog = '🛡️ ${_currentLevel.enemyName} levantó ${enemyCard.name} (+${enemyCard.value} escudo)';
     } else {
-      // Carta ofensiva de la IA (Tropa o Efecto)
+      // Carta ofensiva de la IA (Tropa o Efecto): siempre se muestra en su casilla del tablero
+      _enemyBoard[chosenSlot] = enemyCard;
       if (isPermanentBoardCard(enemyCard)) {
-        _enemyBoard[chosenSlot] = enemyCard;
         _enemyBoardHp[chosenSlot] = enemyCard.health > 0 ? enemyCard.health : 2;
-        _applyDamageToPlayerLane(chosenSlot, enemyCard.value);
+        _applyDamageToPlayerLane(chosenSlot, enemyCard.value, attackerName: enemyCard.name);
       } else {
+        _enemyBoardHp[chosenSlot] = 0;
         // Hechizo directo (ej. Fuego Infernal) impacta directo sobre escudo/vida del jugador
-        _applyDamageToPlayerLane(-1, enemyCard.value);
+        _applyDamageToPlayerLane(-1, enemyCard.value, attackerName: enemyCard.name);
       }
-      _lastBattleLog = '⚔️ ${_currentLevel.enemyName} jugó ${enemyCard.name} (${enemyCard.value} daño)';
     }
 
     // FASE 4: Tropas enemigas ya presentes en otros carriles atacan su carril correspondiente
@@ -582,7 +732,7 @@ class BattleProvider with ChangeNotifier {
       if (i == chosenSlot && isPermanentBoardCard(enemyCard)) continue; // Recién jugada ya actuó al entrar
       final eUnit = _enemyBoard[i];
       if (eUnit != null && eUnit.attack > 0 && !isGameOver) {
-        _applyDamageToPlayerLane(i, eUnit.attack);
+        _applyDamageToPlayerLane(i, eUnit.attack, attackerName: eUnit.name);
       }
     }
 
@@ -657,6 +807,9 @@ class BattleProvider with ChangeNotifier {
   void _startPlayerTurn() {
     _isPlayerTurn = true;
     _playerShield = 0;
+    for (int i = 0; i < boardSlotsCount; i++) {
+      _playerUnitAttacked[i] = false;
+    }
     _currentEnergy = effectiveMaxEnergy;
     _drawCardsUntilFull();
     _plannedEnemyCard = _chooseNextEnemyCard();
@@ -676,17 +829,17 @@ class BattleProvider with ChangeNotifier {
     _deck.shuffle(_random);
   }
 
-  /// Actualiza el texto visible de la intención del enemigo con el nombre de su carta real
+  /// Actualiza el texto visible de la intención del enemigo SIN revelar el nombre exacto de su carta
   void _refreshEnemyIntentText() {
     final next = _plannedEnemyCard ?? _chooseNextEnemyCard();
     _plannedEnemyCard = next;
 
     if (next.type == CardType.heal) {
-      _enemyIntent = '💖 ${next.name} (+${next.value} HP)';
+      _enemyIntent = '💖 Curación en camino';
     } else if (next.type == CardType.defense) {
-      _enemyIntent = '🛡️ ${next.name} (+${next.value} Esc)';
+      _enemyIntent = '🛡️ Defensa en camino';
     } else {
-      _enemyIntent = '⚔️ ${next.name} (${next.value} Daño)';
+      _enemyIntent = '⚔️ Ataque en camino';
     }
   }
 
